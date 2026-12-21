@@ -13,7 +13,7 @@ const stamp = (value) =>
     ? value
     : null;
 
-// This projection deliberately excludes the player's token, notes, flag values and hint text.
+// The list projection excludes tokens, notes, submitted flags and hint text.
 // The hash is an opaque row identifier used to attach evaluations to the correct participant.
 const projection = `
   SELECT md5(p.token) AS key,
@@ -33,6 +33,14 @@ const projection = `
   WHERE p.scope = $1
   GROUP BY p.token, p.data->>'id', p.data->>'name', p.data->'start'
   ORDER BY p.data->'start' NULLS LAST, p.token
+`;
+const detailProjection = `
+  SELECT slot.n AS id, item.value->'notes' AS notes, item.value->'flagSubmissions' AS submissions
+  FROM public.tanuki_players p
+  CROSS JOIN LATERAL generate_series(1, 6) AS slot(n)
+  CROSS JOIN LATERAL (SELECT p.data->'cases'->(slot.n - 1) AS value) AS item
+  WHERE p.scope = $1 AND md5(p.token) = $2
+  ORDER BY slot.n
 `;
 
 export function createDatabase(url, defaultScope) {
@@ -92,6 +100,30 @@ export function createDatabase(url, defaultScope) {
           })),
         }),
       );
+    },
+    async participantDetails(scope, key) {
+      if (!eventScope.test(scope) || !/^[a-f0-9]{32}$/.test(key)) return null;
+      const rows = await read(detailProjection, [scope, key]);
+      if (!rows.length) return null;
+      return rows.map((row) => ({
+        id: row.id,
+        notes: typeof row.notes === "string" ? row.notes.slice(0, 4000) : "",
+        submissions: Array.isArray(row.submissions)
+          ? row.submissions
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.value === "string" &&
+                  typeof item.correct === "boolean",
+              )
+              .slice(-100)
+              .map((item) => ({
+                value: item.value.slice(0, 256),
+                at: stamp(item.at),
+                correct: item.correct,
+              }))
+          : [],
+      }));
     },
     close: () => pool.end(),
   };

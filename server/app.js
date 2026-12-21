@@ -5,7 +5,12 @@ import {
   timingSafeEqual,
   randomBytes,
 } from "node:crypto";
-import { demoPlayers, demoReviews, DEMO_SCOPE } from "./demo.js";
+import {
+  demoPlayers,
+  demoReviews,
+  demoParticipantDetails,
+  DEMO_SCOPE,
+} from "./demo.js";
 import { validateReview } from "./reviews.js";
 
 const cookieName = "tanuki_admin_preview";
@@ -171,6 +176,34 @@ export function createApp({
         error:
           "Could not load event data. Check the database connection or try again.",
       });
+    }
+  });
+  app.get("/api/participant", async (req, res) => {
+    const { source, scope, key } = req.query;
+    if (
+      typeof key !== "string" ||
+      !["demo", "live"].includes(source) ||
+      typeof scope !== "string"
+    ) {
+      return res.status(400).json({ error: "Invalid participant request." });
+    }
+    try {
+      const details =
+        source === "demo"
+          ? scope === DEMO_SCOPE
+            ? demoParticipantDetails(key)
+            : null
+          : await database.participantDetails(scope, key);
+      if (!details)
+        return res.status(404).json({ error: "Participant not found." });
+      res.json({ details });
+    } catch (error) {
+      console.error("Participant detail failed:", error.code || error.name);
+      res
+        .status(503)
+        .json({
+          error: "Could not retrieve the participant's notebook and responses.",
+        });
     }
   });
   app.post("/api/reviews", async (req, res) => {

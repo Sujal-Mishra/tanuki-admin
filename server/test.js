@@ -41,6 +41,18 @@ test("Admin login, protected event data, review persistence and source isolation
     defaultScope: liveScope,
     scopes: async () => [{ scope: liveScope, entrants: 1 }],
     players: async () => [fixture],
+    participantDetails: async (scope, key) =>
+      scope === liveScope && key === fixture.key
+        ? [
+            {
+              id: 1,
+              notes: "Organizer-only fixture notebook",
+              submissions: [
+                { value: "fixture-response", at: 123, correct: false },
+              ],
+            },
+          ]
+        : null,
   };
   const reviews = createReviewStore();
   const app = createApp({
@@ -71,6 +83,11 @@ test("Admin login, protected event data, review persistence and source isolation
   }
   assert.equal((await call("session")).authenticated, false);
   await call("snapshot", undefined, 401);
+  await call(
+    "participant?source=live&scope=test:event&key=" + fixture.key,
+    undefined,
+    401,
+  );
   await call("reviews", {}, 401);
   await call("login", { code: "incorrect" }, 401);
   await call("login", { code: accessCode });
@@ -79,11 +96,27 @@ test("Admin login, protected event data, review persistence and source isolation
   const live = await call("snapshot?source=live");
   assert.equal(live.scope, liveScope);
   assert.equal(live.players.length, 1);
+  assert(!JSON.stringify(live).includes("Organizer-only fixture notebook"));
+  const detail = await call(
+    "participant?source=live&scope=test:event&key=" + fixture.key,
+  );
+  assert.equal(detail.details[0].notes, "Organizer-only fixture notebook");
+  assert.equal(detail.details[0].submissions[0].value, "fixture-response");
+  await call(
+    "participant?source=live&scope=other:event&key=" + fixture.key,
+    undefined,
+    404,
+  );
   const demo = await call("snapshot?source=demo");
   assert.equal(demo.scope, DEMO_SCOPE);
   assert.ok(demo.players.length > 10);
   const p = demo.players[0],
     c = p.cases.find((c) => c.reportFiled);
+  const sample = await call(
+    "participant?source=demo&scope=" + DEMO_SCOPE + "&key=" + p.key,
+  );
+  assert.equal(sample.details.length, 6);
+  assert.ok(sample.details[0].submissions.length);
   const payload = {
     source: "demo",
     scope: DEMO_SCOPE,

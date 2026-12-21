@@ -75,6 +75,23 @@ const players = names.map((name, i) => {
   });
 });
 export const demoPlayers = () => players;
+export function demoParticipantDetails(key) {
+  const player = players.find((item) => item.key === key);
+  if (!player) return null;
+  return player.cases.map((record) => ({
+    id: record.id,
+    notes: record.attempts
+      ? "Sample notebook entry. Recorded initial observations, tested an interpretation of the evidence, and documented the result for verification."
+      : "",
+    submissions: Array.from({ length: record.attempts }, (_, index) => ({
+      value: "FLAG{DEMO_" + record.id + "_ATTEMPT_" + (index + 1) + "}",
+      at:
+        (record.solvedAt || player.entered + 1200000) -
+        (record.attempts - index - 1) * 90000,
+      correct: record.solved && index === record.attempts - 1,
+    })),
+  }));
+}
 export function demoReviews() {
   const filed = players.flatMap((player) =>
     player.cases
