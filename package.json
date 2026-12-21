@@ -1,0 +1,28 @@
+{
+  "name": "tanuki-admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "vite build",
+    "start": "node server/index.js",
+    "dev": "npm run build && npm start",
+    "test": "node --test server/test.js"
+  },
+  "dependencies": {
+    "@fontsource/dm-sans": "^5.2.5",
+    "@fontsource/fraunces": "^5.2.0",
+    "@fontsource/ibm-plex-mono": "^5.2.0",
+    "express": "^5.2.1",
+    "lucide-react": "^0.562.0",
+    "pg": "^8.23.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0"
+  }
+}
