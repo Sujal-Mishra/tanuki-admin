@@ -1,6 +1,6 @@
 # Tanuki Admin
 
-A private organizer console for The Midnight Archive. This local preview uses the same event records as the CTF, projected through read-only SQL, and stores evaluator reviews separately in an ignored local SQLite file.
+A private organizer console for The Midnight Archive. The parchment-style interface has two sections, Overview and Participants. It reads the same event records as the CTF through read-only SQL and stores evaluator reviews separately in an ignored local SQLite file.
 
 ## Local preview
 
@@ -10,7 +10,9 @@ The source selector distinguishes the actual Neon event from fictional sample da
 
 ## Review workflow
 
-Open Participants to inspect progress or Submissions to review a Google Doc. Score methodology, technical understanding, supporting evidence and viva separately from CTF points. The portal records reviewer observations and follow-up flags; organizers still make decisions manually.
+Open Participants and select an investigator. Each case displays the verified flag status, attempts, hints, saved notebook entries, available submitted flag history and Google Docs link. An optional evaluation remains available under the submitted report.
+
+The original CTF retained attempt counts and solve timestamps without saving answer text. Older answers therefore show their status and counts. A prepared player-site change records up to the 100 most recent scored attempts per case for future organizer review and informs participants about notebook and response access. It requires its own approved player-site deployment.
 
 ## Production follow-up
 
