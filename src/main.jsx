@@ -106,8 +106,7 @@ function Login({ onLogin }) {
     setBusy(true);
     setError("");
     try {
-      await api("login", { code });
-      onLogin();
+      onLogin(await api("login", { code }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -628,7 +627,7 @@ function Evaluation({ review, save }) {
     M("");
     try {
       await save({ scores, notes, viva, status: state, followUp: follow });
-      M("Evaluation saved locally.");
+      M("Evaluation saved.");
     } catch (err) {
       M(err.message);
     } finally {
@@ -891,7 +890,7 @@ function Participant({
     </>
   );
 }
-function Workspace({ onLogout }) {
+function Workspace({ onLogout, session }) {
   const [source, setSource] = useState("live"),
     [scope, setScope] = useState(""),
     [data, setData] = useState(null),
@@ -974,6 +973,12 @@ function Workspace({ onLogout }) {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
   function open(key) {
+    if (session.role === "observer") {
+      E(
+        "Observer access includes participant progress. Private notebook and answer details require reviewer access.",
+      );
+      return;
+    }
     D(null);
     DE("");
     select(key);
@@ -1161,7 +1166,9 @@ function Workspace({ onLogout }) {
           <span>
             {source === "demo"
               ? "Sample workspace"
-              : "Organizer access · Local preview"}
+              : session.hosted
+                ? session.name + " · Organizer access"
+                : "Organizer access · Local preview"}
           </span>
         </footer>
       </main>
@@ -1172,18 +1179,18 @@ function App() {
   const [auth, A] = useState(null);
   useEffect(() => {
     api("session")
-      .then((r) => A(r.authenticated))
-      .catch(() => A(false));
+      .then((r) => A(r))
+      .catch(() => A({ authenticated: false }));
   }, []);
   return auth === null ? (
     <div className="boot">
       <Brand />
       <p>Opening the archive…</p>
     </div>
-  ) : auth ? (
-    <Workspace onLogout={() => A(false)} />
+  ) : auth.authenticated ? (
+    <Workspace session={auth} onLogout={() => A({ authenticated: false })} />
   ) : (
-    <Login onLogin={() => A(true)} />
+    <Login onLogin={A} />
   );
 }
 createRoot(document.getElementById("root")).render(<App />);

@@ -13,24 +13,63 @@ import {
 } from "./demo.js";
 import { validateReview } from "./reviews.js";
 
-const cookieName = "tanuki_admin_preview";
 const digest = (value) => createHash("sha256").update(value).digest();
 const equal = (a, b) => timingSafeEqual(digest(a), digest(b));
 const sessionDuration = 8 * 3600000;
+const roles = ["admin", "reviewer", "observer"];
+
+function configuredAccounts(accounts, accessCode) {
+  const values =
+    accounts ??
+    (typeof accessCode === "string" && accessCode.length >= 16
+      ? [
+          {
+            id: "local-organizer",
+            name: "Organizer",
+            role: "admin",
+            codeHash: digest(accessCode).toString("hex"),
+          },
+        ]
+      : []);
+  if (
+    !Array.isArray(values) ||
+    !values.length ||
+    values.some(
+      (account) =>
+        !account ||
+        typeof account.id !== "string" ||
+        !/^[a-z0-9_-]{1,48}$/i.test(account.id) ||
+        typeof account.name !== "string" ||
+        !account.name.trim() ||
+        account.name.length > 64 ||
+        !roles.includes(account.role) ||
+        typeof account.codeHash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(account.codeHash),
+    ) ||
+    new Set(values.map((account) => account.id)).size !== values.length ||
+    new Set(values.map((account) => account.codeHash)).size !== values.length
+  ) {
+    throw new Error("Configure distinct administrator accounts.");
+  }
+  return values;
+}
 
 export function createApp({
   database,
   reviews,
   accessCode,
+  accounts,
   secret,
   secure = false,
   serveStatic = true,
 }) {
-  if (!accessCode || accessCode.length < 16 || !secret || secret.length < 32)
+  if (!secret || secret.length < 32)
     throw new Error(
       "Configure a strong administrator access code and session secret.",
     );
   const app = express();
+  const operators = configuredAccounts(accounts, accessCode);
+  const cookieName = secure ? "__Host-tanuki-admin" : "tanuki_admin_preview";
   app.disable("x-powered-by");
   const signature = (value) =>
     createHmac("sha256", secret).update(value).digest("base64url");
@@ -47,19 +86,32 @@ export function createApp({
       .find((s) => s.startsWith(cookieName + "="))
       ?.slice(cookieName.length + 1);
     if (!token || token.length > 200) return false;
-    const [expires, nonce, sig, more] = token.split(".");
+    const [expires, id, nonce, sig, more] = token.split(".");
     if (
       more ||
       !expires ||
+      !id ||
       !nonce ||
       !sig ||
       !/^\d+$/.test(expires) ||
       Number(expires) < Date.now()
     )
       return false;
-    return equal(signature(expires + "." + nonce), sig);
+    return equal(signature(expires + "." + id + "." + nonce), sig)
+      ? operators.find((account) => account.id === id) || false
+      : false;
   };
   const attempts = new Map();
+  function session(account) {
+    return account
+      ? {
+          authenticated: true,
+          name: account.name,
+          role: account.role,
+          hosted: secure,
+        }
+      : { authenticated: false, hosted: secure };
+  }
   app.use((req, res, next) => {
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Referrer-Policy", "no-referrer");
@@ -86,44 +138,68 @@ export function createApp({
       return res.status(403).json({ error: "Request not accepted." });
     next();
   });
-  app.get("/api/session", (req, res) => res.json({ authenticated: auth(req) }));
-  app.post("/api/login", (req, res) => {
-    const key = req.ip;
+  app.get("/api/session", (req, res) => res.json(session(auth(req))));
+  app.post("/api/login", async (req, res) => {
+    const ip = secure
+      ? req.get("x-forwarded-for")?.split(",")[0]?.trim() || req.ip
+      : req.ip;
+    const key = createHmac("sha256", secret)
+      .update("login:" + (ip || "unknown"))
+      .digest("hex");
     const now = Date.now();
-    for (const [ip, record] of attempts)
-      if (record.until < now) attempts.delete(ip);
-    let record = attempts.get(key);
-    if (!record) {
-      record = { count: 0, until: now + 15 * 60000 };
-      attempts.set(key, record);
+    let allowed;
+    if (reviews.consumeLogin) {
+      allowed = await reviews.consumeLogin(key);
+    } else {
+      for (const [id, record] of attempts)
+        if (record.until < now) attempts.delete(id);
+      let record = attempts.get(key);
+      if (!record) {
+        record = { count: 0, until: now + 15 * 60000 };
+        attempts.set(key, record);
+      }
+      allowed = ++record.count <= 8;
     }
-    if (record.count >= 8)
+    if (!allowed)
       return res
         .status(429)
         .json({ error: "Too many attempts. Try again in 15 minutes." });
-    if (
-      typeof req.body?.code !== "string" ||
-      !equal(req.body.code, accessCode)
-    ) {
-      record.count++;
+    const code =
+      typeof req.body?.code === "string" && req.body.code.length <= 256
+        ? req.body.code
+        : "";
+    const hash = digest(code);
+    let account;
+    for (const operator of operators) {
+      if (timingSafeEqual(hash, Buffer.from(operator.codeHash, "hex")))
+        account = operator;
+    }
+    if (!account) {
       return res
         .status(401)
         .json({ error: "Check your administrator access code." });
     }
-    attempts.delete(key);
+    if (reviews.clearLogin) await reviews.clearLogin(key);
+    else attempts.delete(key);
     const payload =
-      now + sessionDuration + "." + randomBytes(18).toString("base64url");
+      now +
+      sessionDuration +
+      "." +
+      account.id +
+      "." +
+      randomBytes(18).toString("base64url");
     res.cookie(cookieName, payload + "." + signature(payload), {
       ...cookieOptions,
       maxAge: sessionDuration,
     });
-    res.json({ authenticated: true });
+    res.json(session(account));
   });
-  app.use("/api", (req, res, next) =>
-    auth(req)
+  app.use("/api", (req, res, next) => {
+    req.admin = auth(req);
+    return req.admin
       ? next()
-      : res.status(401).json({ error: "Sign in to the admin portal." }),
-  );
+      : res.status(401).json({ error: "Sign in to the admin portal." });
+  });
   app.post("/api/logout", (_, res) =>
     res.clearCookie(cookieName, cookieOptions).json({ ok: true }),
   );
@@ -149,7 +225,7 @@ export function createApp({
     try {
       const source = req.query.source || "live";
       const result = await data(source, req.query.scope);
-      const saved = reviews.list(result.scope);
+      const saved = await reviews.list(result.scope);
       const combined =
         source === "demo"
           ? [
@@ -164,10 +240,20 @@ export function createApp({
               ...saved,
             ]
           : saved;
+      const observer = req.admin.role === "observer";
       res.json({
         ...result,
+        players: observer
+          ? result.players.map((player) => ({
+              ...player,
+              cases: player.cases.map((record) => ({
+                ...record,
+                reportUrl: null,
+              })),
+            }))
+          : result.players,
         source,
-        reviews: combined,
+        reviews: observer ? [] : combined,
         refreshedAt: Date.now(),
       });
     } catch (error) {
@@ -179,6 +265,13 @@ export function createApp({
     }
   });
   app.get("/api/participant", async (req, res) => {
+    if (req.admin.role === "observer")
+      return res
+        .status(403)
+        .json({
+          error:
+            "Observer access does not include private participant answers and notes.",
+        });
     const { source, scope, key } = req.query;
     if (
       typeof key !== "string" ||
@@ -199,14 +292,16 @@ export function createApp({
       res.json({ details });
     } catch (error) {
       console.error("Participant detail failed:", error.code || error.name);
-      res
-        .status(503)
-        .json({
-          error: "Could not retrieve the participant's notebook and responses.",
-        });
+      res.status(503).json({
+        error: "Could not retrieve the participant's notebook and responses.",
+      });
     }
   });
   app.post("/api/reviews", async (req, res) => {
+    if (req.admin.role === "observer")
+      return res
+        .status(403)
+        .json({ error: "Observer access does not include evaluations." });
     const body = req.body;
     try {
       const review = validateReview(body);
@@ -226,7 +321,13 @@ export function createApp({
           error: "A submitted report is required to grade this case.",
         });
       res.json({
-        review: reviews.put(result.scope, player.key, body.caseId, review),
+        review: await reviews.put(
+          result.scope,
+          player.key,
+          body.caseId,
+          review,
+          req.admin.id,
+        ),
       });
     } catch (error) {
       res

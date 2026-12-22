@@ -10,12 +10,14 @@
     "build": "vite build",
     "start": "node server/index.js",
     "dev": "npm run build && npm start",
-    "test": "node --test server/test.js"
+    "test": "node --test server/test.js",
+    "test:hosted": "node --test server/hosted-test.js"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.2.5",
     "@fontsource/fraunces": "^5.2.0",
     "@fontsource/ibm-plex-mono": "^5.2.0",
+    "@vercel/functions": "^4.0.7",
     "express": "^5.2.1",
     "lucide-react": "^0.562.0",
     "pg": "^8.23.1",
