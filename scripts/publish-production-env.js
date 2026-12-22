@@ -23,35 +23,30 @@ const cli = path.join(
   process.env.APPDATA,
   "npm/node_modules/vercel/dist/vc.js",
 );
-const entries = names.map((key) => ({
-  key,
-  value: settings[key],
-  target: ["production"],
-  type: key === "CTF_SCOPE" ? "encrypted" : "sensitive",
-}));
-const response = spawnSync(
-  process.execPath,
-  [
+for (const key of names) {
+  // Pass the value over stdin, never as a command-line argument or log entry.
+  const args = [
     cli,
-    "api",
-    "/v10/projects/" + project.projectId + "/env?upsert=true",
-    "--method",
-    "POST",
-    "--input",
-    "-",
+    "env",
+    "add",
+    key,
+    "production",
+    "--force",
+    "--yes",
+    "--scope",
+    "sujalmishra0306-8127s-projects",
     "--non-interactive",
-  ],
-  { input: JSON.stringify(entries), encoding: "utf8", windowsHide: true },
-);
-if (response.status !== 0) {
-  console.error(
-    "Vercel environment setup failed",
-    response.stderr?.match(/(?:HTTP |status code |\[)(4\d\d|5\d\d)/)?.[1] ||
-      "check project configuration",
-  );
-  process.exit(1);
+  ];
+  if (key !== "CTF_SCOPE") args.push("--sensitive");
+  const response = spawnSync(process.execPath, args, {
+    input: settings[key],
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (response.status !== 0) {
+    // Do not print CLI output, which could contain the submitted value.
+    console.error("Production environment setup failed for", key);
+    process.exit(1);
+  }
+  console.log("Configured Production setting:", key);
 }
-const result = JSON.parse(response.stdout);
-if (result.failed?.length)
-  throw new Error("Vercel rejected one or more settings.");
-console.log("Production settings configured:", names.join(", "));
