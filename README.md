@@ -23,3 +23,19 @@ Set `DATABASE_URL`, `CTF_SCOPE`, `ADMIN_ACCOUNTS` and `ADMIN_SESSION_SECRET` as 
 After linking the `tanuki-admin` Vercel project, `node scripts/publish-production-env.js` configures the four Production settings from the ignored settings file. The GitHub-connected production branch is `main`.
 
 Run `npm test` and `npm run test:hosted`. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database for the hosted test. The Vercel project builds with `npm run build`; the function entry point is `api/admin.js`.
+
+## Verified Google participant names
+
+When the player app has enabled disclosed name storage, organizers and reviewers
+see the verified Google name above the call sign. The name is searchable in the
+private participant list, not exposed to observers or added to CSV exports.
+Legacy invite participants and Google participants who have not signed in again
+keep their usual call sign. The round selector distinguishes Google and invite
+cohorts.
+
+For an existing restricted admin installation, apply the additive
+server/migrations/002_organizer_student_names.sql on the current player database,
+then grant SELECT on its one new view to the exact configured restricted app
+role. Do not rotate its credentials or grant raw player table access. Older
+deployments remain compatible; without this view or its grant, the new UI falls
+back to call signs. No name backfill or review migration is needed.

@@ -203,7 +203,7 @@ export function createApp({
   app.post("/api/logout", (_, res) =>
     res.clearCookie(cookieName, cookieOptions).json({ ok: true }),
   );
-  async function data(source, scope) {
+  async function data(source, scope, verifiedNames = false) {
     if (source === "demo")
       return {
         scope: DEMO_SCOPE,
@@ -218,13 +218,14 @@ export function createApp({
     return {
       scope: selected,
       scopes,
-      players: await database.players(selected),
+      players: await database.players(selected, { verifiedNames }),
     };
   }
   app.get("/api/snapshot", async (req, res) => {
     try {
       const source = req.query.source || "live";
-      const result = await data(source, req.query.scope);
+      const observer = req.admin.role === "observer";
+      const result = await data(source, req.query.scope, !observer);
       const saved = await reviews.list(result.scope);
       const combined =
         source === "demo"
@@ -240,11 +241,10 @@ export function createApp({
               ...saved,
             ]
           : saved;
-      const observer = req.admin.role === "observer";
       res.json({
         ...result,
         players: observer
-          ? result.players.map((player) => ({
+          ? result.players.map(({ studentName: _privateName, ...player }) => ({
               ...player,
               cases: player.cases.map((record) => ({
                 ...record,

@@ -37,7 +37,7 @@ test(
     const role = "tanuki_admin_app_" + randomBytes(6).toString("hex"),
       password = randomBytes(32).toString("base64url");
     await provisionAdminRole(owner, role, password);
-    const scope = "admin-test-" + randomBytes(4).toString("hex") + ":event";
+    const scope = "admin-test-" + randomBytes(4).toString("hex") + ":event-google";
     const token = randomBytes(32).toString("hex");
     await owner.query(
       "INSERT INTO public.tanuki_players(scope,token,data) VALUES($1,$2,$3)",
@@ -47,6 +47,7 @@ test(
         {
           id: "FIXTURE",
           name: "Fixture investigator",
+          organizerGoogleName: "Fixture Verified Name",
           start: Date.now(),
           cases: [
             {
@@ -77,6 +78,9 @@ test(
     const players = await db.players(scope);
     assert.equal(players.length, 1);
     assert.equal(players[0].main, 1);
+    assert.equal(players[0].studentName, undefined);
+    assert.equal((await db.players(scope, { verifiedNames: true }))[0].studentName,
+      "Fixture Verified Name");
     assert.equal(players[0].cases[0].notes, undefined);
     assert.equal(
       (await db.participantDetails(scope, players[0].key))[0].notes,
@@ -160,6 +164,7 @@ test(
       watcher.cookie,
     );
     assert.equal(limited.body.players[0].cases[0].reportUrl, null);
+    assert.equal(limited.body.players[0].studentName, undefined);
     assert.equal(limited.body.reviews.length, 0);
     assert.equal(
       (

@@ -87,7 +87,7 @@ export function createDatabase(
         rows.unshift({ scope: defaultScope, entrants: 0 });
       return rows;
     },
-    async players(scope) {
+    async players(scope, { verifiedNames = false } = {}) {
       if (!eventScope.test(scope)) throw new Error("Invalid event scope");
       const rows = await read(
         restricted
@@ -95,9 +95,27 @@ export function createDatabase(
           : projection,
         [scope],
       );
+      const verified = new Map();
+      if (verifiedNames && scope.endsWith(":event-google")) {
+        try {
+          const names = await read(restricted
+            ? "SELECT key,student_name FROM tanuki_admin.organizer_student_names WHERE scope=$1"
+            : "SELECT md5(token) AS key,data->>'organizerGoogleName' AS student_name FROM public.tanuki_players WHERE scope=$1 AND jsonb_typeof(data->'organizerGoogleName')='string'",
+          [scope]);
+          for (const { key, student_name: name } of names) {
+            if (typeof name === "string" && Array.from(name).length <= 96 &&
+                /^\p{L}[\p{L}\p{M}\p{Pd} .'’·‌‍]*$/u.test(name))
+              verified.set(key, name);
+          }
+        } catch (error) {
+          // Code can run before the additive migration or its private role grant.
+          if (!["42P01", "42501"].includes(error.code)) throw error;
+        }
+      }
       return rows.map((row) =>
         summarize({
           key: row.key,
+          ...(verified.has(row.key) && { studentName: verified.get(row.key) }),
           id: /^[\w-]{1,32}$/.test(row.id ?? "") ? row.id : "Unassigned",
           name: String(row.name || "Unnamed investigator").slice(0, 64),
           entered: stamp(row.entered),

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { participantLabel, matchParticipant, scopeLabel } from "./participant-name.js";
 import { createRoot } from "react-dom/client";
 import {
   Archive,
@@ -51,10 +52,6 @@ const time = (value) =>
         minute: "2-digit",
       }).format(value)
     : "—";
-const titleScope = (scope) =>
-  (scope?.split(":")[0] || "Event")
-    .replace(/[-_]/g, " ")
-    .replace(/^./, (c) => c.toUpperCase());
 const pad = (n) => String(n).padStart(2, "0");
 const solvedCount = (player) => player.main + Number(player.finale);
 const initials = (name) =>
@@ -251,7 +248,7 @@ function Overview({ data, showParticipants }) {
     <>
       <div className="page-heading">
         <div>
-          <span className="kicker light">{titleScope(data.scope)} round</span>
+          <span className="kicker light">{scopeLabel(data.scope)}</span>
           <h1>CTF overview</h1>
           <p>All investigations and participant progress at a glance.</p>
         </div>
@@ -376,9 +373,7 @@ function ParticipantList({ data, open, filters, setFilters }) {
         .filter((p) => {
           const count = solvedCount(p);
           return (
-            (p.name + " " + p.id)
-              .toLowerCase()
-              .includes(query.trim().toLowerCase()) &&
+            matchParticipant(p, query) &&
             (filter === "all" ||
               (filter === "zero" && count === 0) ||
               (filter === "some" && count > 0 && p.main < 5) ||
@@ -387,10 +382,10 @@ function ParticipantList({ data, open, filters, setFilters }) {
         })
         .sort(
           sort === "name"
-            ? (a, b) => a.name.localeCompare(b.name)
+            ? (a, b) => participantLabel(a).localeCompare(participantLabel(b))
             : sort === "entry"
               ? (a, b) => (b.entered || 0) - (a.entered || 0)
-              : (a, b) => b.score - a.score || a.name.localeCompare(b.name),
+              : (a, b) => b.score - a.score || participantLabel(a).localeCompare(participantLabel(b)),
         ),
     [data.players, query, filter, sort],
   );
@@ -398,7 +393,7 @@ function ParticipantList({ data, open, filters, setFilters }) {
     <>
       <div className="page-heading">
         <div>
-          <span className="kicker light">{titleScope(data.scope)} round</span>
+          <span className="kicker light">{scopeLabel(data.scope)}</span>
           <h1>Participants</h1>
           <p>
             Open an investigator’s record to view their answers and notebook.
@@ -471,10 +466,10 @@ function ParticipantList({ data, open, filters, setFilters }) {
                         open(p.key);
                       }}
                     >
-                      <span className="initials">{initials(p.name)}</span>
+                      <span className="initials">{initials(participantLabel(p))}</span>
                       <span>
-                        <strong>{p.name}</strong>
-                        <small>{p.id}</small>
+                        <strong><bdi>{participantLabel(p)}</bdi></strong>
+                        <small>{p.studentName ? p.name : p.id}</small>
                       </span>
                     </button>
                   </td>
@@ -509,10 +504,10 @@ function ParticipantList({ data, open, filters, setFilters }) {
               onClick={() => open(p.key)}
             >
               <div className="person">
-                <span className="initials">{initials(p.name)}</span>
+                <span className="initials">{initials(participantLabel(p))}</span>
                 <span>
-                  <strong>{p.name}</strong>
-                  <small>{p.id}</small>
+                  <strong><bdi>{participantLabel(p)}</bdi></strong>
+                  <small>{p.studentName ? p.name : p.id}</small>
                 </span>
                 <b>{solvedCount(p)}/6</b>
                 <ChevronRight size={17} />
@@ -743,7 +738,8 @@ function Participant({
           <span className="kicker light">
             Investigator record / {player.id}
           </span>
-          <h1>{player.name}</h1>
+          <h1><bdi>{participantLabel(player)}</bdi></h1>
+          {player.studentName && <p>Call sign: {player.name}</p>}
           <p>Entered {date(player.entered)}</p>
         </div>
         <span className="profile-status">{player.status}</span>
@@ -1050,8 +1046,7 @@ function Workspace({ onLogout, session }) {
               >
                 {view.scopes.map((item) => (
                   <option key={item.scope} value={item.scope}>
-                    {titleScope(item.scope)}
-                    {item.scope.endsWith("event-google") ? " · Google" : ""}
+                    {scopeLabel(item.scope)}
                   </option>
                 ))}
               </select>

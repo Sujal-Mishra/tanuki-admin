@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
+import { participantLabel, matchParticipant, scopeLabel } from "../src/participant-name.js";
 import { createApp } from "./app.js";
 import { demoPlayers, DEMO_SCOPE } from "./demo.js";
 import { createReviewStore, validateReview } from "./reviews.js";
@@ -145,4 +147,63 @@ test("Admin login, protected event data, review persistence and source isolation
   );
   await call("logout", {});
   assert.equal((await call("session")).authenticated, false);
+});
+
+
+test("Google roster names are shown and searchable without replacing original call signs", () => {
+  const confirmed = { studentName: "Fixture Mérida", name: "Agent DEMO", id: "G-FIXTURE" };
+  assert.equal(participantLabel(confirmed), "Fixture Mérida");
+  assert.equal(participantLabel({ name: "Agent LEGACY" }), "Agent LEGACY");
+  assert.equal(matchParticipant(confirmed, "merida"), true);
+  assert.equal(matchParticipant(confirmed, "agent demo"), true);
+  assert.equal(matchParticipant(confirmed, "g-fixture"), true);
+  assert.equal(matchParticipant({ name: "Agent DEMO" }, "merida"), false);
+  assert.equal(scopeLabel("rehearsal:event-google"), "Rehearsal · Google");
+  assert.equal(scopeLabel("rehearsal:event"), "Rehearsal · Invite");
+});
+
+test("Only organizer and reviewer snapshots request or return stored Google names", async (t) => {
+  const scope = "synthetic:event-google";
+  const observed = [];
+  const row = { ...fixture, name: "Fixture call sign", studentName: "Fixture Organizer Only" };
+  const roles = ["admin", "reviewer", "observer"];
+  const reviews = createReviewStore();
+  const prefix = "fixture-name-permission-test-";
+  const app = createApp({
+    database: {
+      defaultScope: scope,
+      scopes: async () => [{ scope, entrants: 1 }],
+      players: async (selected, options) => { observed.push([selected, options.verifiedNames]); return [row]; },
+    },
+    reviews, secret, serveStatic: false,
+    accounts: roles.map((role) => ({
+      id: role, name: role, role,
+      codeHash: createHash("sha256").update(prefix + role).digest("hex"),
+    })),
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); reviews.close(); });
+  const base = "http://127.0.0.1:" + server.address().port + "/api/";
+  const anonymous = await fetch(base + "snapshot");
+  assert.equal(anonymous.status, 401);
+  assert.deepEqual(observed, []);
+  for (const role of roles) {
+    const login = await fetch(base + "login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: prefix + role }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const snap = await fetch(base + "snapshot", { headers: { cookie } });
+    assert.equal(snap.status, 200);
+    const body = await snap.json();
+    assert.equal(body.players[0].name, row.name);
+    if (role === "observer") {
+      assert.equal("studentName" in body.players[0], false);
+      assert.doesNotMatch(JSON.stringify(body), /Fixture Organizer Only/);
+      assert.equal((await fetch(base + "participant?source=live&scope=" + scope + "&key=" + row.key, { headers: { cookie } })).status, 403);
+    } else assert.equal(body.players[0].studentName, row.studentName);
+  }
+  assert.deepEqual(observed, [[scope,true],[scope,true],[scope,false]]);
 });

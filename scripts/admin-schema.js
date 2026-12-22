@@ -1,8 +1,6 @@
 import fs from "node:fs";
-const migration = fs.readFileSync(
-  new URL("../server/migrations/001_hosted_admin.sql", import.meta.url),
-  "utf8",
-);
+const migrations = ["001_hosted_admin.sql", "002_organizer_student_names.sql"]
+  .map((file) => fs.readFileSync(new URL("../server/migrations/" + file, import.meta.url), "utf8"));
 
 export async function provisionAdminRole(client, role, password) {
   if (
@@ -14,7 +12,7 @@ export async function provisionAdminRole(client, role, password) {
   const roleSql = '"' + role + '"';
   await client.query("BEGIN");
   try {
-    await client.query(migration);
+    for (const migration of migrations) await client.query(migration);
     const found = await client.query(
       "SELECT 1 FROM pg_roles WHERE rolname=$1",
       [role],
@@ -31,7 +29,7 @@ export async function provisionAdminRole(client, role, password) {
     await client.query(rows[0].statement);
     await client.query(`GRANT USAGE ON SCHEMA tanuki_admin TO ${roleSql}`);
     await client.query(
-      `GRANT SELECT ON tanuki_admin.event_scopes,tanuki_admin.participants,tanuki_admin.participant_details TO ${roleSql}`,
+      `GRANT SELECT ON tanuki_admin.event_scopes,tanuki_admin.participants,tanuki_admin.participant_details,tanuki_admin.organizer_student_names TO ${roleSql}`,
     );
     await client.query(
       `GRANT SELECT,INSERT,UPDATE ON tanuki_admin.reviews TO ${roleSql}`,
