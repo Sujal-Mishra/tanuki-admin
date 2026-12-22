@@ -6,7 +6,7 @@ The administrator portal lives in this checkout for [Sujal-Mishra/tanuki-admin](
 
 - Use Node 24. Run `npm ci`, `npm test`, and `npm run dev`.
 - Local address is http://127.0.0.1:4192. The access code is in the ignored `private/preview-access.txt`.
-- The server reads `.env.local` with a Neon connection string and event scope. The configured scope is `rehearsal:event`. Use Live for actual event records and Demo for fictional participants and review examples.
+- The server reads `.env.local` with a Neon connection string and event scope. The configured scope is `rehearsal:event`. The portal displays actual event records. Fictional fixtures remain available for isolated automated tests.
 - The parchment-style preview provides two screens, Overview and Participants. The participant record has six case files with submitted flags, notebook and report, plus optional evaluations. It refreshes live data every 30 seconds.
 
 ## Data boundaries

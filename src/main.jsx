@@ -89,7 +89,6 @@ async function api(path, body) {
 function Brand() {
   return (
     <div className="brand">
-      <Archive size={24} />
       <div>
         <strong>The Midnight Archive</strong>
         <small>CCS / ADMIN</small>
@@ -721,7 +720,6 @@ function Participant({
   details,
   detailError,
   retry,
-  source,
   reviews,
   onBack,
   saveReview,
@@ -868,9 +866,7 @@ function Participant({
             ) : (
               <div className="quiet">
                 {record.reportFiled
-                  ? source === "demo"
-                    ? "Sample report submitted — no external document."
-                    : "Submitted link unavailable or invalid."
+                  ? "Submitted link unavailable or invalid."
                   : "No report submitted."}
               </div>
             )}
@@ -891,8 +887,7 @@ function Participant({
   );
 }
 function Workspace({ onLogout, session }) {
-  const [source, setSource] = useState("live"),
-    [scope, setScope] = useState(""),
+  const [scope, setScope] = useState(""),
     [data, setData] = useState(null),
     [loading, L] = useState(true),
     [error, E] = useState(""),
@@ -905,7 +900,7 @@ function Workspace({ onLogout, session }) {
   const request = useRef(0),
     detailRequest = useRef(0);
   const view =
-    data?.source === source && (!scope || scope === data.scope) ? data : null;
+    data?.source === "live" && (!scope || scope === data.scope) ? data : null;
   const player = view?.players.find((p) => p.key === selected);
   const reviews = useMemo(
     () =>
@@ -920,8 +915,7 @@ function Workspace({ onLogout, session }) {
     E("");
     try {
       const response = await api(
-        "snapshot?source=" +
-          encodeURIComponent(source) +
+        "snapshot?source=live" +
           (scope ? "&scope=" + encodeURIComponent(scope) : ""),
       );
       if (id === request.current) {
@@ -940,18 +934,16 @@ function Workspace({ onLogout, session }) {
   useEffect(() => {
     refresh(true);
     const timer = setInterval(() => {
-      if (source === "live" && !document.hidden) refresh();
+      if (!document.hidden) refresh();
     }, 30000);
     return () => clearInterval(timer);
-  }, [source, scope]);
+  }, [scope]);
   useEffect(() => {
     if (!player || !view) return;
     const id = ++detailRequest.current;
     DE("");
     api(
-      "participant?source=" +
-        encodeURIComponent(source) +
-        "&scope=" +
+      "participant?source=live&scope=" +
         encodeURIComponent(view.scope) +
         "&key=" +
         encodeURIComponent(player.key),
@@ -965,7 +957,7 @@ function Workspace({ onLogout, session }) {
     return () => {
       detailRequest.current++;
     };
-  }, [source, view?.scope, player?.key, view?.refreshedAt, detailRetry]);
+  }, [view?.scope, player?.key, view?.refreshedAt, detailRetry]);
   function navigate(next) {
     P(next);
     select(null);
@@ -985,15 +977,6 @@ function Workspace({ onLogout, session }) {
     P("participant");
     window.scrollTo({ top: 0, behavior: "instant" });
   }
-  function changeSource(next) {
-    if (source === next) return;
-    request.current++;
-    setData(null);
-    setScope("");
-    setSource(next);
-    setFilters(initialFilters);
-    navigate("overview");
-  }
   function changeScope(next) {
     request.current++;
     setData(null);
@@ -1004,13 +987,13 @@ function Workspace({ onLogout, session }) {
   async function saveReview(caseId, body) {
     const result = await api("reviews", {
       ...body,
-      source,
+      source: "live",
       scope: view.scope,
       key: player.key,
       caseId,
     });
     setData((current) =>
-      current?.scope === view.scope && current.source === source
+      current?.scope === view.scope && current.source === "live"
         ? {
             ...current,
             reviews: [
@@ -1058,22 +1041,27 @@ function Workspace({ onLogout, session }) {
             </button>
           </nav>
           <div className="header-tools">
-            <div className="source">
-              <button
-                className={source === "live" ? "active" : ""}
-                onClick={() => changeSource("live")}
+            {view && view.scopes.length > 1 && (
+              <select
+                className="round-select"
+                aria-label="Event round"
+                value={view.scope}
+                onChange={(e) => changeScope(e.target.value)}
               >
-                Live
-              </button>
-              <button
-                className={source === "demo" ? "active" : ""}
-                onClick={() => changeSource("demo")}
-              >
-                Demo
-              </button>
-            </div>
+                {view.scopes.map((item) => (
+                  <option key={item.scope} value={item.scope}>
+                    {titleScope(item.scope)}
+                    {item.scope.endsWith("event-google") ? " · Google" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
-              title="Refresh data"
+              title={
+                view
+                  ? "Refresh data · Updated " + time(view.refreshedAt)
+                  : "Refresh data"
+              }
               aria-label="Refresh data"
               className="icon-button"
               disabled={loading}
@@ -1093,33 +1081,6 @@ function Workspace({ onLogout, session }) {
         </div>
       </header>
       <main id="main">
-        <div className="statusbar">
-          <span className={source === "demo" ? "demo-label" : "live-label"}>
-            <i />
-            {source === "demo"
-              ? "Demo · Fictional records"
-              : view
-                ? "Live · Neon connected"
-                : "Live · Event data"}
-          </span>
-          <div>
-            {view && source === "live" && view.scopes.length > 1 && (
-              <select
-                aria-label="Event round"
-                value={view.scope}
-                onChange={(e) => changeScope(e.target.value)}
-              >
-                {view.scopes.map((item) => (
-                  <option key={item.scope} value={item.scope}>
-                    {titleScope(item.scope)}
-                    {item.scope.endsWith("event-google") ? " · Google" : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-            {view && <small>Updated {time(view.refreshedAt)}</small>}
-          </div>
-        </div>
         {error && (
           <div className="error-banner" role="alert">
             {error} <button onClick={() => refresh(true)}>Retry</button>
@@ -1132,7 +1093,7 @@ function Workspace({ onLogout, session }) {
               text={
                 loading
                   ? "Reading participant progress."
-                  : "Refresh or switch to Demo to explore the preview."
+                  : "Refresh the page to try again."
               }
             />
           </div>
@@ -1148,7 +1109,6 @@ function Workspace({ onLogout, session }) {
             details={details}
             detailError={detailError}
             retry={() => DR(detailRetry + 1)}
-            source={source}
             reviews={reviews}
             onBack={() => navigate("participants")}
             saveReview={saveReview}
@@ -1164,11 +1124,9 @@ function Workspace({ onLogout, session }) {
         <footer>
           CCS / The Midnight Archive{" "}
           <span>
-            {source === "demo"
-              ? "Sample workspace"
-              : session.hosted
-                ? session.name + " · Organizer access"
-                : "Organizer access · Local preview"}
+            {session.hosted
+              ? session.name + " · Organizer access"
+              : "Organizer access · Local preview"}
           </span>
         </footer>
       </main>

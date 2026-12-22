@@ -6,7 +6,7 @@ A private organizer console for The Midnight Archive. The parchment-style interf
 
 Use Node 24, run `npm install`, and configure `.env.local` using `.env.example`. Keep the Neon connection string, administrator access code and session secret server-only. Run `npm run dev` and open http://127.0.0.1:4192.
 
-The source selector distinguishes the actual Neon event from fictional sample data. The preview reads only event scopes and preserves the original point values and hint deductions. Local evaluation records in the ignored SQLite file are excluded from Git.
+The portal displays actual Neon event records and preserves the original point values and hint deductions. Fictional fixtures are used for isolated tests. Local evaluation records in the ignored SQLite file are excluded from Git.
 
 ## Review workflow
 

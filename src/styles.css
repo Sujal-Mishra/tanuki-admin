@@ -231,24 +231,15 @@ code {
   margin: auto;
   min-height: 74px;
   padding: 12px 28px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 20px;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
   white-space: nowrap;
-}
-.brand > svg {
-  color: #efc58b;
-  border: 1px solid #c9a16977;
-  border-radius: 4px;
-  padding: 7px;
-  width: 42px;
-  height: 42px;
 }
 .brand strong {
   display: block;
@@ -291,29 +282,7 @@ code {
   display: flex;
   gap: 9px;
   align-items: center;
-}
-.source {
-  display: flex;
-  border: 1px solid #bda06a50;
-  padding: 3px;
-  border-radius: 4px;
-  align-items: center;
-}
-.source button {
-  padding: 7px 12px;
-  min-height: 32px;
-  font-size: 12px;
-  color: #c9b695;
-  border-radius: 3px;
-}
-.source button.active {
-  color: #1d332e;
-  background: #e8c88f;
-  font-weight: 700;
-}
-.source button:hover:not(.active) {
-  background: #f1cf8c18;
-  color: var(--cream);
+  justify-self: end;
 }
 .spin {
   animation: spin 1.2s linear infinite;
@@ -328,50 +297,13 @@ code {
   margin: auto;
   padding: 23px 28px 0;
 }
-.statusbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  margin-bottom: 23px;
-  color: #c6b697;
-}
-.statusbar > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 500 11px var(--mono);
-}
-.statusbar > span i {
-  width: 7px;
-  height: 7px;
-  display: inline-block;
-  border-radius: 50%;
-  background: #9bc396;
-  box-shadow: 0 0 10px #8ce6a244;
-  flex-shrink: 0;
-}
-.statusbar .demo-label {
-  color: #edc68a;
-}
-.statusbar .demo-label i {
-  background: #e2b86d;
-}
-.statusbar .live-label {
-  color: #bbd1b6;
-}
-.statusbar > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.statusbar select {
+.round-select {
   padding: 6px 10px;
   border: 1px solid #ad96656b;
   background: #1c2a24;
   border-radius: 4px;
   font-size: 12px;
+  max-width: 140px;
 }
 .page-heading {
   display: flex;
@@ -1211,11 +1143,6 @@ footer {
   .brand strong {
     font-size: 18px;
   }
-  .brand > svg {
-    width: 36px;
-    height: 36px;
-    padding: 7px;
-  }
   .header nav button {
     padding-inline: 12px;
   }
@@ -1257,6 +1184,7 @@ footer {
 }
 @media (max-width: 700px) {
   .header-inner {
+    display: flex;
     flex-wrap: wrap;
     gap: 8px;
     padding: 11px 15px 0;
@@ -1298,21 +1226,8 @@ footer {
   .header-tools .icon-button svg {
     width: 17px;
   }
-  .source button {
-    padding: 6px 7px;
-    min-height: 28px;
-  }
   #main {
     padding: 16px 14px 0;
-  }
-  .statusbar {
-    margin-bottom: 17px;
-  }
-  .statusbar > span {
-    font-size: 10px;
-  }
-  .statusbar > div > small {
-    font-size: 10px;
   }
   .page-heading {
     gap: 10px;
@@ -1555,9 +1470,6 @@ footer {
 @media (max-width: 370px) {
   .header-inner {
     padding-inline: 10px;
-  }
-  .brand > svg {
-    display: none;
   }
   .brand strong {
     font-size: 15px;
