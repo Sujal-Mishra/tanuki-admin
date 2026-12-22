@@ -43,16 +43,22 @@ const detailProjection = `
   ORDER BY slot.n
 `;
 
-export function createDatabase(url, defaultScope) {
+export function createDatabase(
+  url,
+  defaultScope,
+  { restricted = false, pool: providedPool } = {},
+) {
   if (!url || !eventScope.test(defaultScope))
     throw new Error("Configure DATABASE_URL and an event CTF_SCOPE.");
-  const pool = new pg.Pool({
-    connectionString: url,
-    max: 3,
-    connectionTimeoutMillis: 12000,
-    idleTimeoutMillis: 20000,
-    application_name: "tanuki-admin-preview",
-  });
+  const pool =
+    providedPool ||
+    new pg.Pool({
+      connectionString: url,
+      max: 3,
+      connectionTimeoutMillis: 12000,
+      idleTimeoutMillis: 20000,
+      application_name: "tanuki-admin-preview",
+    });
   pool.on("error", () => console.error("Idle database connection closed"));
   async function read(query, params = []) {
     const client = await pool.connect();
@@ -73,7 +79,9 @@ export function createDatabase(url, defaultScope) {
     defaultScope,
     async scopes() {
       const rows = await read(
-        "SELECT scope, count(*)::int AS entrants FROM public.tanuki_players WHERE scope ~ '^[A-Za-z0-9_-]{1,64}:(event|event-google)$' GROUP BY scope ORDER BY scope",
+        restricted
+          ? "SELECT scope,entrants FROM tanuki_admin.event_scopes ORDER BY scope"
+          : "SELECT scope, count(*)::int AS entrants FROM public.tanuki_players WHERE scope ~ '^[A-Za-z0-9_-]{1,64}:(event|event-google)$' GROUP BY scope ORDER BY scope",
       );
       if (!rows.some((row) => row.scope === defaultScope))
         rows.unshift({ scope: defaultScope, entrants: 0 });
@@ -81,7 +89,12 @@ export function createDatabase(url, defaultScope) {
     },
     async players(scope) {
       if (!eventScope.test(scope)) throw new Error("Invalid event scope");
-      const rows = await read(projection, [scope]);
+      const rows = await read(
+        restricted
+          ? "SELECT key,id,name,entered,cases FROM tanuki_admin.participants WHERE scope=$1 ORDER BY entered NULLS LAST,key"
+          : projection,
+        [scope],
+      );
       return rows.map((row) =>
         summarize({
           key: row.key,
@@ -103,7 +116,12 @@ export function createDatabase(url, defaultScope) {
     },
     async participantDetails(scope, key) {
       if (!eventScope.test(scope) || !/^[a-f0-9]{32}$/.test(key)) return null;
-      const rows = await read(detailProjection, [scope, key]);
+      const rows = await read(
+        restricted
+          ? "SELECT id,notes,submissions FROM tanuki_admin.participant_details WHERE scope=$1 AND key=$2 ORDER BY id"
+          : detailProjection,
+        [scope, key],
+      );
       if (!rows.length) return null;
       return rows.map((row) => ({
         id: row.id,
