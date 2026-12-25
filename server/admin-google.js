@@ -114,19 +114,25 @@ export function createAdminGoogle(settings,secret,staff,{fetcher}={}){
       res.clearCookie(flowCookie,cookieOptions);
       clearSession(res);
       if(broker){
+        const rejectBroker=(reason)=>{console.warn('Admin Google handoff rejected:',reason);return res.redirect(303,failure);};
         if(!attempt||!uuid.test(attempt.flowId??'')||!opaque.test(attempt.verifier??'')||
-          !Number.isSafeInteger(attempt.created)||Date.now()-attempt.created<0||Date.now()-attempt.created>=flowTTL)return res.redirect(303,failure);
+          !Number.isSafeInteger(attempt.created)||Date.now()-attempt.created<0||Date.now()-attempt.created>=flowTTL)return rejectBroker('attempt');
         try{
-          const original=new URL(req.originalUrl,origin), params=original.searchParams;
-          if(original.origin!==origin||original.pathname!==callback||original.search.length>1024||
-             [...params.keys()].sort().join(',')!=='flow,ticket'||!equal(params.get('flow'),attempt.flowId)||
-             !/^[A-Za-z0-9_-]{43}$/.test(params.get('ticket')??''))return res.redirect(303,failure);
+          // The server adapter normalizes req.url after Vercel rewrites. Express
+          // originalUrl can retain the internal /api/admin route and extra
+          // routing metadata on the hosted runtime. Read only the normalized URL.
+          const original=new URL(req.url,origin), params=original.searchParams;
+          if(original.origin!==origin||original.pathname!==callback||original.search.length>1024)return rejectBroker('callback-path');
+          if(params.getAll('flow').length!==1||params.getAll('ticket').length!==1)return rejectBroker('callback-parameters');
+          if(!equal(params.get('flow'),attempt.flowId)||!/^[A-Za-z0-9_-]{43}$/.test(params.get('ticket')??''))return rejectBroker('callback-binding');
+          // Unknown query metadata is inert: no redirect or authorization data
+          // is read from it. Duplicate security parameters were rejected above.
           const digest=createHash('sha256').update(attempt.verifier,'utf8').digest('hex');
           const member=await staff.consumeAdminFlow(attempt.flowId,digest,params.get('ticket'));
           if(!member||!hex.test(member.subject_digest??'')||!uuid.test(member.id??'')||!gen.test(String(member.generation))||!['admin','superadmin'].includes(member.role))return res.redirect(303,denied);
           res.cookie(sessionCookie,pack('session',{digest:member.subject_digest,id:member.id,generation:String(member.generation),created:Date.now(),rotation:random()}),{...cookieOptions,maxAge:sessionTTL});
           return res.redirect(303,'/');
-        }catch{return res.redirect(303,failure);}
+        }catch(error){return rejectBroker('exchange-'+(/^[A-Z0-9]{5}$/.test(error?.code??'')?error.code:'failed'));}
       }
       if(!attempt||!opaque.test(attempt.state??'')||!opaque.test(attempt.nonce??'')||
         !opaque.test(attempt.verifier??'')||!Number.isSafeInteger(attempt.created)||
