@@ -40,7 +40,7 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
    await owner.query(await readFile(path.join(participantRoot,'server/migrations',migration),'utf8'));
  for(const migration of ['003_absolute_deadline.sql','005_round2_evaluator.sql','007_round2_staff.sql'])
    await owner.query(await readFile(new URL('./migrations/'+migration,import.meta.url),'utf8'));
- await owner.query(await readFile(path.join(participantRoot,'server/migrations/010_round2_enrollment.sql'),'utf8'));
+ for(const migration of ['009_admin_google_broker.sql','010_round2_enrollment.sql','011_admin_auth_hardening.sql'])await owner.query(await readFile(path.join(participantRoot,'server/migrations',migration),'utf8'));
  const {makeRound2Config,emailLookup}=await import(path.join(participantRoot,'server/round2.js'));
  const configKey=randomBytes(32).toString('hex'),config=makeRound2Config(scope,configKey);
  await owner.query('INSERT INTO public.tanuki_round2_config(scope,generator_version,template_version,release_sha256,lookup_key_check) VALUES($1,$2,$3,$4,$5)',[scope,config.generatorVersion,config.templateVersion,config.releaseSha256,config.keyCheck]);
@@ -62,7 +62,7 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  const adminPool=new pg.Pool({connectionString:adminUrl.toString(),max:4}),playerPool=new pg.Pool({connectionString:playerUrl.toString(),max:2});
  t.after(()=>Promise.all([adminPool.end(),playerPool.end()]));
  const staff=createStaffStore(adminPool);
- await owner.query('GRANT EXECUTE ON FUNCTION tanuki_staff.participant_enrollment(text,bigint,text,bytea,bytea,text,bytea[],boolean) TO '+roleSql(adminRole));
+ await owner.query('GRANT EXECUTE ON FUNCTION tanuki_staff.participant_enrollment(text,bigint,text,bytea,bytea,text,bytea[],boolean),tanuki_staff.consume_admin_start(text),tanuki_staff.start_admin_flow(uuid,text,text,uuid,text),tanuki_staff.consume_admin_flow(uuid,text,text),tanuki_staff.open_admin_session(text,uuid,text,bigint,text),tanuki_staff.current_admin_session(text,uuid,text,bigint),tanuki_staff.revoke_admin_session(text) TO '+roleSql(adminRole));
  let wakes=0;
  const enrollment=createEnrollmentStore(adminPool,{lookupKey:configKey,kickWorker:async()=>{wakes++;return true;}});
  await assert.rejects(playerPool.query('SELECT * FROM tanuki_staff.participant_enrollment($1,1,$2,$3,$4,$5,NULL,false)',[digest('owner-sub'),scope,config.keyCheck,Buffer.alloc(32),'x@vitstudent.ac.in']),e=>e.code==='42501');
@@ -86,16 +86,18 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  const old=combineRounds(history(oldScope,oldPlayer),history(previousScope,prevPlayer),readOnlyReviews,readOnlyReviews);
  const combined=combineRounds(old.database,active,old.reviews,createPostgresAdminStore(adminPool));
  const google=mockGoogle();
- const app=createApp({...combined,google:{clientId,clientSecret,origin},staff,enrollment,secret:randomBytes(32).toString('hex'),secure:true,serveStatic:false,googleFetcher:google.fetcher});
+ const app=createApp({...combined,google:{clientId,clientSecret,origin,requireHardening:true,vercel:true},staff,enrollment,secret:randomBytes(32).toString('hex'),secure:true,serveStatic:false,googleFetcher:google.fetcher});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(r=>server.close(r)));
  const base='http://127.0.0.1:'+server.address().port;
+ let clientIndex=0;
  function client(){
+  const ip='192.0.2.'+(++clientIndex);
   const cookies=new Map();
   async function request(route,body,extra={}){
    const response=await new Promise((resolve,reject)=>{
     const payload=body===undefined?undefined:JSON.stringify(body);
     const req=http.request(base+route,{method:body===undefined?'GET':'POST',headers:{
-      host:new URL(origin).host,'content-type':'application/json',cookie:[...cookies].map(([k,v])=>k+'='+v).join('; '),
+      host:new URL(origin).host,'x-vercel-forwarded-for':ip,'content-type':'application/json',cookie:[...cookies].map(([k,v])=>k+'='+v).join('; '),
       ...(payload!==undefined&&{'content-length':Buffer.byteLength(payload)}),...extra}},res=>{
       const chunks=[];res.on('data',chunk=>chunks.push(chunk));res.on('end',()=>{
         const x=Buffer.concat(chunks).toString();let parsed;try{parsed=JSON.parse(x);}catch{parsed=x;}
@@ -129,6 +131,11 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  assert.equal((await outsider.login({email:ownerEmail,sub:'owner-sub'},{tamper:true})).location,'/?auth=google-failed');
  assert.equal((await superadmin.login({email:ownerEmail.toUpperCase(),sub:'owner-sub'})).location,'/');
  assert.equal((await superadmin.request('/api/session')).body.role,'superadmin');
+ const existingSuperCookie=superadmin.cookies.get('__Host-tanuki-admin-google');
+ const rejected=await superadmin.request('/api/auth/google/callback',undefined,{'sec-fetch-site':'cross-site'});
+ assert.equal(rejected.location,'/?auth=google-failed');
+ assert.equal(superadmin.cookies.get('__Host-tanuki-admin-google'),existingSuperCookie);
+ assert.equal((await superadmin.request('/api/session')).body.authenticated,true);
  assert.equal((await outsider.login({email:ownerEmail,sub:'rival-owner-sub'})).location,'/?auth=not-authorized');
  assert.equal((await superadmin.request('/api/staff',{email:memberEmail,active:true},{origin:'https://evil.example.test'})).status,403);
  assert.equal((await superadmin.request('/api/staff',{email:memberEmail,active:true,role:'superadmin'})).status,400);
@@ -214,7 +221,9 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  assert.equal((await superadmin.request('/api/enrollment',{email:newEmail,action:'status'})).body.bound,true);
  await assert.rejects(playerStore.registerEligible('other-token',newPlayer,newEmail),e=>e.code==='ROUND2_INELIGIBLE');
  assert.deepEqual((await playerStore.get('enrollment-fixture-token')).cases,[]);
+ const copiedSession=member.cookies.get('__Host-tanuki-admin-google');
  assert.equal((await member.request('/api/logout',{})).status,200);
+ member.cookies.set('__Host-tanuki-admin-google',copiedSession);
  assert.equal((await member.request('/api/snapshot')).status,401);
  const audit=(await owner.query('SELECT action FROM tanuki_staff.audit ORDER BY id')).rows.map(r=>r.action);
  assert.deepEqual(audit,['bootstrap','bind','grant','bind','revoke','grant']);

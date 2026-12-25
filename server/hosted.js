@@ -19,7 +19,7 @@ export function hostedApp(env) {
       new Set([env.DATABASE_URL,env.STAGE2_DATABASE_URL,env.ROUND2_DATABASE_URL]).size!==3 ||
       typeof env.ADMIN_SESSION_SECRET !== 'string' || env.ADMIN_SESSION_SECRET.length<32)
     throw Error("Configure separate historical and Round 2 databases and Google administrator authentication.");
-  const google=adminGoogleSettings(env);
+  const google={...adminGoogleSettings(env),requireHardening:true,vercel:true};
   const create=(url,scope,name,max)=>{
     const pool=new pg.Pool({
       connectionString:url,max,connectionTimeoutMillis:12000,idleTimeoutMillis:15000,application_name:name,

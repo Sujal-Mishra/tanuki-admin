@@ -237,8 +237,11 @@ export function createApp({
       ? next()
       : res.status(401).json({ error: "Sign in to the admin portal." });
   });
-  app.post("/api/logout", (_, res) => {
-    if(googleAuth) googleAuth.clearSession(res);
+  app.post("/api/logout", async (req, res) => {
+    if(googleAuth){
+      try{await googleAuth.logout(req,res);}
+      catch{return res.status(503).json({error:"Sign-out is temporarily unavailable. Try again."});}
+    }
     else res.clearCookie(cookieName,cookieOptions);
     res.json({ok:true});
   });
