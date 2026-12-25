@@ -42,6 +42,14 @@ back to call signs. No name backfill or review migration is needed.
 
 ## Event timer
 
-Overview contains the event timer for the configured live CTF_SCOPE. Administrators can start a whole-minute duration, extend an open round, reopen an expired round, or clear the cutoff indefinitely. All changes use the current revision and a confirmation step. Reviewers and observers can see the time/status but cannot modify it. The timer does not apply to other or demo scopes.
+Overview contains the event timer for the active round. Administrators can set an exact date and time in IST, extend or reopen a round by changing its deadline, or clear the cutoff. All changes use the current revision and an explicit confirmation step; reviewers and observers can view but cannot change it. The server enforces the cutoff for every case. Historical round timers are read-only.
 
-The canonical additive database migration and rollout instructions live in the participant Tanuki repository (server/migrations/002_round_deadline.sql and ROUND-DEADLINE.md). Apply it before deploying these controls; the existing dedicated admin role receives only function execution for exactly its configured event scope, never raw player or timer-table writes. Deployment leaves the timer unset. Never start a live timer as a smoke test; use the participant repository's loopback synthetic cross-repository test.
+## Expanded 10-case CSI round
+
+The original database connection and evaluation records remain unchanged. Configure a separate restricted role on the new player database and add server-only Production settings `STAGE2_DATABASE_URL` and `STAGE2_SCOPE` (the exact scope `rehearsal-stage2:event-google`). The active round is the default; historical rounds remain selectable. Do not use the database owner connection for the dashboard.
+
+After the participant schema migrations, apply additive admin migrations `003_absolute_deadline.sql` and `004_stage2_evaluator.sql` on the new database only. Grant the dedicated app role CONNECT, schema USAGE, SELECT on the organizer projections, SELECT/INSERT/UPDATE on the scoped review table, and EXECUTE on the scoped timer functions. Insert the one active scope in the timer permission table. Do not grant raw player, assignment, timer or request-limit table access. The new organizer views expose progress, report links, action counts and instance references, not private generated flags, solutions, proof contents or generator data.
+
+The 10-case round scores a maximum of 8,300 points before deductions, with laboratory eligibility based on Cases 01–06. The final internal case ID 10 is presented as Case 13 to match the evidence pack. Deployment leaves the new deadline unset. Never set a live timer as a smoke test.
+
+Run `npm test` for unit/HTTP regressions. For isolated PostgreSQL tests, provide distinct disposable databases via `TEST_DATABASE_URL`, `TANUKI_ABSOLUTE_TEST_DATABASE_URL`, and `TANUKI_STAGE2_ADMIN_TEST_DATABASE_URL`, plus `TANUKI_PARTICIPANT_TEST_ROOT` pointing to the participant source. Run `npm run test:hosted`. Never point test databases at a real event.

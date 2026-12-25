@@ -1,5 +1,5 @@
 import pg from "pg";
-import { summarize } from "../shared/cases.js";
+import { summarize, catalogForScope } from "../shared/cases.js";
 
 const eventScope = /^[A-Za-z0-9_-]{1,64}:(?:event|event-google)$/;
 const docs =
@@ -86,14 +86,18 @@ export function createDatabase(
       const [row] = await read("SELECT * FROM tanuki_admin.round_timer_status($1)", [defaultScope]);
       return timerRound(row);
     },
-    async changeTimer({ expectedRevision, action, durationMinutes }) {
+    async changeTimer({ expectedRevision, action, durationMinutes, deadline }) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
         await client.query("SET LOCAL statement_timeout = '12s'");
         const { rows } = await client.query(
-          "SELECT * FROM tanuki_admin.change_round_timer($1,$2,$3,$4)",
-          [defaultScope, expectedRevision, action, durationMinutes ?? null],
+          action === "set_deadline"
+            ? "SELECT * FROM tanuki_admin.set_round_deadline($1,$2,$3)"
+            : "SELECT * FROM tanuki_admin.change_round_timer($1,$2,$3,$4)",
+          action === "set_deadline"
+            ? [defaultScope, expectedRevision, deadline]
+            : [defaultScope, expectedRevision, action, durationMinutes ?? null],
         );
         await client.query("COMMIT");
         return { round: timerRound(rows[0]), conflict: rows[0].conflict };
@@ -139,15 +143,19 @@ export function createDatabase(
           if (!["42P01", "42501"].includes(error.code)) throw error;
         }
       }
-      return rows.map((row) =>
-        summarize({
+      const catalog = catalogForScope(scope);
+      return rows.map((row) => {
+        if (!Array.isArray(row.cases) || row.cases.length !== catalog.length)
+          throw Error("Case projection does not match the configured round");
+        return summarize({
           key: row.key,
           ...(verified.has(row.key) && { studentName: verified.get(row.key) }),
           id: /^[\w-]{1,32}$/.test(row.id ?? "") ? row.id : "Unassigned",
           name: String(row.name || "Unnamed investigator").slice(0, 64),
           entered: stamp(row.entered),
-          cases: row.cases.map((item) => ({
-            id: item.id,
+          cases: row.cases.map((item, index) => ({
+            id: catalog[index].id,
+            documentNumber: catalog[index].documentNumber ?? catalog[index].id,
             solved: item.solved === true || !!stamp(item.solved),
             solvedAt: stamp(item.solved),
             attempts: integer(item.attempts),
@@ -155,9 +163,15 @@ export function createDatabase(
             reportFiled: typeof item.link === "string" && !!item.link.trim(),
             reportUrl: docs.test(item.link ?? "") ? item.link : null,
             filedAt: stamp(item.filed),
+            ...(catalog.length === 10 && index >= 5 && {
+              instanceId: typeof item.instanceId === "string" && /^MA[0-9A-F]{16}$/.test(item.instanceId) ? item.instanceId : null,
+              actionsUsed: integer(item.actionsUsed, catalog[index].actionsLimit ?? 0),
+              actionsLimit: catalog[index].actionsLimit ?? 0,
+              retiredInstances: integer(item.retiredInstances),
+            }),
           })),
-        }),
-      );
+        });
+      });
     },
     async participantDetails(scope, key) {
       if (!eventScope.test(scope) || !/^[a-f0-9]{32}$/.test(key)) return null;
@@ -176,12 +190,15 @@ export function createDatabase(
               .filter(
                 (item) =>
                   item &&
-                  typeof item.value === "string" &&
-                  typeof item.correct === "boolean",
+                  typeof item.correct === "boolean" &&
+                  (typeof item.value === "string" ||
+                    (typeof item.valueDigest === "string" && /^[a-f0-9]{64}$/.test(item.valueDigest))),
               )
               .slice(-100)
               .map((item) => ({
-                value: item.value.slice(0, 256),
+                ...(typeof item.value === "string"
+                  ? { value: item.value.slice(0, 256) }
+                  : { proofRecorded: true }),
                 at: stamp(item.at),
                 correct: item.correct,
               }))

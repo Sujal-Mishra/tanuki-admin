@@ -29,7 +29,7 @@ import "@fontsource/dm-sans/latin-700.css";
 import "@fontsource/fraunces/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import {
-  cases,
+  catalogForScope, catalogForPlayer,
   criteria,
   caseScore,
   reviewScore,
@@ -54,7 +54,7 @@ const time = (value) =>
       }).format(value)
     : "—";
 const pad = (n) => String(n).padStart(2, "0");
-const solvedCount = (player) => player.main + Number(player.finale);
+const solvedCount = (player) => player.cases.filter((c) => c.solved).length;
 const initials = (name) =>
   name
     .split(/\s+/)
@@ -150,7 +150,7 @@ function Login({ onLogin }) {
 }
 function CaseStatus({ player, record, withLabel = false }) {
   const status =
-    record.id === 6 && player.main < 5 ? "locked" : stateOf(record);
+    (record.id === 6 && player.main < 5) || (record.id >= 7 && !player.labUnlocked) ? "locked" : stateOf(record);
   const label =
     status === "solved"
       ? "Solved"
@@ -197,12 +197,14 @@ function Summary({ stats }) {
   );
 }
 function exportCsv(players, scope) {
+  const expanded = catalogForScope(scope).length === 10;
   const rows = [
     [
       "Participant ID",
       "Name",
       "Main flags solved",
       "Finale solved",
+      ...(expanded ? ["Lab unlocked", "Lab flags solved", "Total flags solved"] : []),
       "CTF points",
       "Attempts",
       "Hints",
@@ -215,6 +217,7 @@ function exportCsv(players, scope) {
       p.name,
       p.main,
       p.finale ? "Yes" : "No",
+      ...(expanded ? [p.labUnlocked ? "Yes" : "No",p.labSolved,solvedCount(p)] : []),
       p.score,
       p.attempts,
       p.hints,
@@ -237,6 +240,7 @@ function exportCsv(players, scope) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function Overview({ data, showParticipants, session, onUnauthorized }) {
+  const cases = catalogForScope(data.scope), expanded = cases.length === 10;
   const participants = data.players,
     total = participants.length;
   const flags = participants.reduce((n, p) => n + solvedCount(p), 0),
@@ -245,6 +249,8 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
     reports = participants.reduce((n, p) => n + p.reports, 0),
     mainComplete = participants.filter((p) => p.main === 5).length,
     finalComplete = participants.filter((p) => p.finale).length,
+    labUnlocked = participants.filter((p) => p.labUnlocked).length,
+    completed = participants.filter((p) => solvedCount(p) === cases.length).length,
     noSolves = participants.filter((p) => solvedCount(p) === 0).length;
   return (
     <>
@@ -271,9 +277,9 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
           },
           { label: "Reports submitted", value: formatNumber.format(reports) },
           {
-            label: "All five main cases",
-            value: mainComplete,
-            detail: finalComplete + " completed the finale",
+            label: expanded ? "Lab unlocked" : "All five main cases",
+            value: expanded ? labUnlocked : mainComplete,
+            detail: expanded ? completed + " completed all 10 cases" : finalComplete + " completed the finale",
           },
         ]}
       />
@@ -290,17 +296,17 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
             <span>Challenge</span>
             <span>Flags solved</span>
             <span>Attempts</span>
-            <span>Hints</span>
+            <span>{expanded ? "Hints / actions" : "Hints"}</span>
             <span>Reports</span>
           </div>
           {cases.map((c) => {
             const records = participants.map((p) => p.cases[c.id - 1]);
             const count = records.filter((r) => r.solved).length;
-            const possible = c.id === 6 ? mainComplete : total;
+            const possible = c.id >= 7 ? labUnlocked : c.id === 6 ? mainComplete : total;
             return (
               <div className="challenge-row" key={c.id}>
                 <div className="challenge-name">
-                  <small className="case-number">{pad(c.id)}</small>
+                  <small className="case-number">{pad(c.documentNumber ?? c.id)}</small>
                   <div>
                     <strong>{c.title}</strong>
                     <small>
@@ -322,15 +328,15 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
                       }}
                     />
                   </div>
-                  {c.id === 6 && <small>Unlocked by {possible}</small>}
+                  {c.id >= 6 && <small>Unlocked by {possible}</small>}
                 </div>
                 <div className="stat-cell">
                   <span className="mobile-label">Attempts</span>
                   {records.reduce((n, r) => n + r.attempts, 0)}
                 </div>
                 <div className="stat-cell">
-                  <span className="mobile-label">Hints</span>
-                  {records.reduce((n, r) => n + r.hints, 0)}
+                  <span className="mobile-label">{c.actionsLimit ? "Actions" : "Hints"}</span>
+                  {c.actionsLimit ? records.reduce((n, r) => n + (r.actionsUsed || 0),0) : records.reduce((n, r) => n + r.hints, 0)}
                 </div>
                 <div className="stat-cell">
                   <span className="mobile-label">Reports</span>
@@ -344,7 +350,7 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
       <section className="paper section secondary-summary">
         <div>
           <h2>Round statistics</h2>
-          <p>Counted across all six cases.</p>
+          <p>Counted across all {cases.length} cases.</p>
         </div>
         <div className="round-metrics">
           <span>
@@ -359,6 +365,9 @@ function Overview({ data, showParticipants, session, onUnauthorized }) {
           <span>
             <b>{finalComplete}</b> Finale solved
           </span>
+          {expanded && <span><b>{completed}</b> All ten solved</span>}
+          {expanded && <span><b>{participants.reduce((n,p)=>n+p.labSolved,0)}</b> Lab solves</span>}
+
         </div>
       </section>
     </>
@@ -379,8 +388,10 @@ function ParticipantList({ data, open, filters, setFilters }) {
             matchParticipant(p, query) &&
             (filter === "all" ||
               (filter === "zero" && count === 0) ||
-              (filter === "some" && count > 0 && p.main < 5) ||
-              (filter === "main" && p.main === 5))
+              (filter === "some" && count > 0 && count < p.cases.length) ||
+              (filter === "main" && p.main === 5) ||
+              (filter === "lab" && p.labUnlocked) ||
+              (filter === "complete" && count === p.cases.length))
           );
         })
         .sort(
@@ -432,6 +443,8 @@ function ParticipantList({ data, open, filters, setFilters }) {
               <option value="zero">No flags solved</option>
               <option value="some">In progress</option>
               <option value="main">All main cases solved</option>
+              {catalogForScope(data.scope).length === 10 && <option value="lab">Lab unlocked</option>}
+              <option value="complete">All cases solved</option>
             </select>
           </label>
           <label className="filter">
@@ -480,17 +493,17 @@ function ParticipantList({ data, open, filters, setFilters }) {
                     <div className="case-marks">
                       {p.cases.map((r) => (
                         <span className="small-case" key={r.id}>
-                          <small>{r.id === 6 ? "F" : r.id}</small>
+                          <small>{r.id === 6 ? "F" : (r.documentNumber ?? r.id)}</small>
                           <CaseStatus player={p} record={r} />
                         </span>
                       ))}
                     </div>
                   </td>
                   <td>
-                    <b>{solvedCount(p)}/6</b>
+                    <b>{solvedCount(p)}/{p.cases.length}</b>
                   </td>
                   <td className="numeric">{formatNumber.format(p.score)}</td>
-                  <td>{p.reports}/6</td>
+                  <td>{p.reports}/{p.cases.length}</td>
                   <td>
                     <ChevronRight size={18} />
                   </td>
@@ -512,18 +525,18 @@ function ParticipantList({ data, open, filters, setFilters }) {
                   <strong><bdi>{participantLabel(p)}</bdi></strong>
                   <small>{p.studentName ? p.name : p.id}</small>
                 </span>
-                <b>{solvedCount(p)}/6</b>
+                <b>{solvedCount(p)}/{p.cases.length}</b>
                 <ChevronRight size={17} />
               </div>
               <div className="mobile-meta">
                 <span>{formatNumber.format(p.score)} points</span>
-                <span>{p.reports}/6 reports</span>
+                <span>{p.reports}/{p.cases.length} reports</span>
                 <span>{p.attempts} attempts</span>
               </div>
               <div className="case-marks">
                 {p.cases.map((r) => (
                   <span className="small-case" key={r.id}>
-                    <small>{r.id === 6 ? "F" : r.id}</small>
+                    <small>{r.id === 6 ? "F" : (r.documentNumber ?? r.id)}</small>
                     <CaseStatus player={p} record={r} />
                   </span>
                 ))}
@@ -545,7 +558,7 @@ function ParticipantList({ data, open, filters, setFilters }) {
             <CircleDashed size={16} /> In progress
           </span>
           <span>
-            <LockKeyhole size={15} /> Locked finale
+            <LockKeyhole size={15} /> Locked case
           </span>
           <span>— Not started</span>
         </div>
@@ -571,8 +584,8 @@ function FlagHistory({ record, detail }) {
     <>
       <div className={"answer " + (latest.correct ? "correct" : "incorrect")}>
         <div>
-          <small>Latest submitted flag</small>
-          <code>{latest.value}</code>
+          <small>{latest.proofRecorded ? "Latest server-validated submission" : "Latest submitted flag"}</small>
+          <code>{latest.proofRecorded ? "Proof recorded (contents private)" : latest.value}</code>
         </div>
         <span>
           {latest.correct ? <CheckCircle2 size={17} /> : <X size={17} />}{" "}
@@ -587,7 +600,7 @@ function FlagHistory({ record, detail }) {
           </summary>
           {older.map((item, index) => (
             <div className="history-row" key={String(item.at) + ":" + index}>
-              <code>{item.value}</code>
+              <code>{item.proofRecorded ? "Proof recorded" : item.value}</code>
               <span
                 className={item.correct ? "text-correct" : "text-incorrect"}
               >
@@ -727,6 +740,7 @@ function Participant({
       player.cases.find((c) => c.solved || c.attempts || c.reportFiled)?.id ||
       1,
   );
+  const cases = catalogForPlayer(player);
   const record = player.cases[current - 1],
     c = cases[current - 1],
     detail = details?.find((item) => item.id === current),
@@ -751,11 +765,11 @@ function Participant({
         stats={[
           {
             label: "Flags solved",
-            value: solvedCount(player) + "/6",
+            value: solvedCount(player) + "/" + player.cases.length,
             detail:
               player.main +
               "/5 main · " +
-              (player.finale
+              (player.labUnlocked ? "Lab " + player.labSolved + "/4" : player.finale
                 ? "Finale solved"
                 : player.main === 5
                   ? "Finale unlocked"
@@ -767,7 +781,7 @@ function Participant({
             value: player.attempts,
             detail: player.hints + " hints opened",
           },
-          { label: "Reports submitted", value: player.reports + "/6" },
+          { label: "Reports submitted", value: player.reports + "/" + player.cases.length },
         ]}
       />
       <section className="paper participant-sheet">
@@ -780,7 +794,7 @@ function Participant({
               onClick={() => setCurrent(item.id)}
               aria-current={current === item.id ? "page" : undefined}
             >
-              <span className="case-number">{pad(item.id)}</span>
+              <span className="case-number">{pad(item.documentNumber ?? item.id)}</span>
               <span>
                 <strong>{item.title}</strong>
                 <small>
@@ -798,7 +812,7 @@ function Participant({
           <div className="case-header">
             <div>
               <span className="kicker">
-                Case {pad(c.id)} / {c.category}
+                Case {pad(c.documentNumber ?? c.id)} / {c.category}
               </span>
               <h2>{c.title}</h2>
             </div>
@@ -806,16 +820,17 @@ function Participant({
           </div>
           <div className="case-meta">
             <span>
-              <b>{caseScore(record)}</b> / {c.points} pts
+              <b>{caseScore(record, cases)}</b> / {c.points} pts
             </span>
             <span>
               {record.attempts} {record.attempts === 1 ? "attempt" : "attempts"}
             </span>
             <span>
-              {record.hints} {record.hints === 1 ? "hint" : "hints"}
+              {record.actionsLimit ? record.actionsUsed + "/" + record.actionsLimit + " actions" : record.hints + (record.hints === 1 ? " hint" : " hints")}
             </span>
             {record.solvedAt && <span>Solved {date(record.solvedAt)}</span>}
           </div>
+          {record.instanceId && <div className="assigned-admin"><strong>Assigned incident</strong> <code>{record.instanceId}</code>{record.retiredInstances > 0 && <span>{record.retiredInstances} retired incident(s)</span>}</div>}
           {detailError ? (
             <div className="quiet">
               <p role="alert">{detailError}</p>

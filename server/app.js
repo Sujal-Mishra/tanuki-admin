@@ -12,6 +12,7 @@ import {
   DEMO_SCOPE,
 } from "./demo.js";
 import { validateReview } from "./reviews.js";
+import { catalogForScope } from "../shared/cases.js";
 
 const digest = (value) => createHash("sha256").update(value).digest();
 const equal = (a, b) => timingSafeEqual(digest(a), digest(b));
@@ -115,27 +116,32 @@ export function createApp({
   app.use((req, res, next) => {
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Referrer-Policy", "no-referrer");
+    res.set("X-Frame-Options", "DENY");
+    res.set("Cross-Origin-Resource-Policy", "same-origin");
+    res.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (secure) res.set("Strict-Transport-Security", "max-age=31536000");
     res.set(
       "Content-Security-Policy",
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     );
     next();
   });
-  app.use("/api", express.json({ limit: "24kb" }), (req, res, next) => {
+  app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "private, no-store");
-    if (
-      req.method !== "GET" &&
-      (!req.is("application/json") ||
-        req.get("sec-fetch-site") === "cross-site")
-    )
+    const site = req.get("sec-fetch-site");
+    if ((site && !["same-origin","none"].includes(site)) ||
+        !["GET","HEAD","POST"].includes(req.method) ||
+        (req.method === "POST" && (!req.is("application/json") || site === "none")))
       return res.status(403).json({ error: "Request not accepted." });
     const origin = req.get("origin");
     if (
-      req.method !== "GET" &&
       origin &&
       origin !== (secure ? "https://" : "http://") + req.get("host")
     )
       return res.status(403).json({ error: "Request not accepted." });
+    next();
+  }, express.json({limit:"24kb",inflate:false}), (req,res,next)=> {
+    if(req.method==="POST" && (!req.body || typeof req.body!=="object" || Array.isArray(req.body))) return res.status(400).json({error:"Expected a JSON object."});
     next();
   });
   app.get("/api/session", (req, res) => res.json(session(auth(req))));
@@ -237,19 +243,22 @@ export function createApp({
   app.post("/api/timer", async (req, res) => {
     if (req.admin.role !== "admin")
       return res.status(403).json({ error: "Only an administrator can change the round timer." });
-    const { scope, expectedRevision, action, durationMinutes } = req.body || {};
+    const { scope, expectedRevision, action, durationMinutes, deadline } = req.body || {};
+    const validAbsolute = action === "set_deadline" && durationMinutes === undefined &&
+      Number.isSafeInteger(deadline) && deadline > 0 && deadline <= 253402300799999 && deadline % 60000 === 0;
+    const validLegacy = deadline === undefined && ["start","extend","reopen","clear"].includes(action) &&
+      (action === "clear" ? durationMinutes === undefined :
+        Number.isInteger(durationMinutes) && durationMinutes >= 1 && durationMinutes <= 10080);
     if (scope !== database.defaultScope || !Number.isInteger(expectedRevision) ||
-        expectedRevision < 0 || expectedRevision > 2147483647 ||
-        !["start", "extend", "reopen", "clear"].includes(action) ||
-        (action === "clear" ? durationMinutes !== undefined :
-          !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10080))
-      return res.status(400).json({ error: "Invalid timer round, revision or duration." });
+        expectedRevision < 0 || expectedRevision > 2147483647 || !(validAbsolute || validLegacy))
+      return res.status(400).json({ error: "Invalid timer round, revision or deadline." });
     try {
-      const { round, conflict } = await database.changeTimer({ expectedRevision, action, durationMinutes });
+      const { round, conflict } = await database.changeTimer({ expectedRevision, action, durationMinutes, deadline });
       if (conflict)
-        return res.status(409).json({
-          error: conflict === "DEADLINE_LIMIT" ? "The deadline cannot exceed seven days from now." :
-            "The round changed or this action no longer applies. Review the new timer before confirming again.",
+        return res.status(conflict === "DEADLINE_PAST" ? 400 : 409).json({
+          error: conflict === "DEADLINE_PAST" ? "Choose a deadline in the future." :
+            conflict === "DEADLINE_LIMIT" ? "The deadline cannot exceed seven days from now." :
+            "The round changed or this action no longer applies. Review the new deadline and save again.",
           code: conflict, scope, round,
         });
       res.json({ scope, round });
@@ -286,6 +295,7 @@ export function createApp({
               cases: player.cases.map((record) => ({
                 ...record,
                 reportUrl: null,
+                instanceId: null,
               })),
             }))
           : result.players,
@@ -345,7 +355,7 @@ export function createApp({
       if (
         !Number.isInteger(body.caseId) ||
         body.caseId < 1 ||
-        body.caseId > 6 ||
+        body.caseId > 10 ||
         typeof body.key !== "string"
       )
         return res.status(400).json({ error: "Invalid participant or case." });
@@ -353,6 +363,8 @@ export function createApp({
       const player = result.players.find((player) => player.key === body.key);
       if (!player)
         return res.status(404).json({ error: "Participant not found." });
+      if (body.caseId > catalogForScope(result.scope).length)
+        return res.status(400).json({error:"Case does not belong to this round."});
       if (!player.cases[body.caseId - 1]?.reportFiled)
         return res.status(400).json({
           error: "A submitted report is required to grade this case.",

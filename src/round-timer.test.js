@@ -1,29 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { countdown, cutoffPreview, durationMinutes, formatIST, roundPhase } from "./round-timer.js";
+import { deadlineFromIST, fieldsFromDeadline, deadlineError, formatIST } from "./round-timer.js";
 
-test("duration is a bounded whole number of minutes", () => {
-  assert.equal(durationMinutes("2", "30"), 150);
-  assert.equal(durationMinutes("0", "1"), 1);
-  assert.equal(durationMinutes("168", "0"), 10080);
-  for (const input of [["0", "0"], ["1", "60"], ["168", "1"], ["-1", "0"], ["1.5", "0"], ["1e2", "0"], ["", "1"]]) {
-    assert.equal(durationMinutes(...input), null);
+test("IST selection is independent of device time zone, exact to a minute", () => {
+  for (const zone of ["America/Los_Angeles", "UTC", "Asia/Kolkata", "Pacific/Auckland"]) {
+    process.env.TZ = zone;
+    assert.equal(deadlineFromIST("2026-12-23", "00:00"), Date.parse("2026-12-22T18:30:00Z"));
+    assert.equal(deadlineFromIST("2026-12-23", "23:59"), Date.parse("2026-12-23T18:29:00Z"));
+    assert.deepEqual(fieldsFromDeadline(Date.parse("2026-12-22T18:30:00Z")), { date: "2026-12-23", time: "00:00" });
+    assert.match(formatIST(Date.parse("2026-12-22T18:30:00Z")), /23 Dec 2026.*12:00 am.*IST/i);
   }
+  assert.deepEqual(fieldsFromDeadline(null), { date: "", time: "" });
 });
-test("round cutoff and countdown respect the server clock", () => {
-  assert.equal(roundPhase({ deadline: null, closed: false }, 100), "unset");
-  assert.equal(roundPhase({ deadline: 200, closed: false }, 199), "running");
-  assert.equal(roundPhase({ deadline: 200, closed: false }, 200), "closed");
-  assert.equal(roundPhase({ deadline: 200, closed: true }, 199), "closed");
-  assert.equal(countdown(3600001, 0), "01:00:01");
-  assert.equal(countdown(1000, 2000), "00:00:00");
-  assert.equal(countdown(604800000, 0), "168:00:00");
+test("invalid dates and time rollover are rejected", () => {
+  for (const value of [
+    ["2027-02-29", "12:30"], ["2026-02-30", "09:00"], ["2026-13-01", "09:00"],
+    ["2026-12-00", "00:00"], ["2026-12-01", "24:00"], ["2026-12-01", "12:60"],
+    ["2026-12-01", "12:00:01"], ["2026-1-01", "12:00"], ["", "12:00"],
+    ["2026-12-01", ""], ["0001-01-01", "12:00"],
+  ]) assert.equal(deadlineFromIST(...value), null, value.join(" "));
+  assert.equal(deadlineFromIST("2028-02-29", "12:30"), Date.parse("2028-02-29T07:00:00Z"));
 });
-test("start, extend, reopen and clear previews use the correct reference", () => {
-  const round = { deadline: 100000 };
-  assert.equal(cutoffPreview(round, "start", 1, 2000), 62000);
-  assert.equal(cutoffPreview(round, "reopen", 1, 120000), 180000);
-  assert.equal(cutoffPreview(round, "extend", 1, 2000), 160000);
-  assert.equal(cutoffPreview(round, "clear", null, 0), null);
-  assert.match(formatIST(Date.parse("2026-12-22T18:30:00Z")), /23 Dec 2026.*12:00:00 am.*IST/i);
+test("server-clock past and seven-day horizons are enforced", () => {
+  const now = Date.parse("2026-12-22T18:30:00Z");
+  assert.ok(deadlineError(null, now));
+  assert.ok(deadlineError(now - 60_000, now));
+  assert.ok(deadlineError(now, now));
+  assert.equal(deadlineError(now + 60_000, now), "");
+  assert.equal(deadlineError(now + 7 * 86400000, now), "");
+  assert.ok(deadlineError(now + 7 * 86400000 + 60_000, now));
 });
