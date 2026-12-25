@@ -221,6 +221,43 @@ export function createApp({
       players: await database.players(selected, { verifiedNames }),
     };
   }
+  app.get("/api/timer", async (req, res) => {
+    try {
+      // Timer is always for the server-configured live round, not the demo
+      // or another requested event. Reads reveal only time/status.
+      const scope = database.defaultScope;
+      if (req.query.scope !== undefined && req.query.scope !== scope)
+        return res.status(400).json({ error: "Invalid timer round." });
+      res.json({ scope, round: await database.timer() });
+    } catch (error) {
+      console.error("Round timer read failed:", error.code || error.name);
+      res.status(503).json({ error: "The round timer is currently unavailable." });
+    }
+  });
+  app.post("/api/timer", async (req, res) => {
+    if (req.admin.role !== "admin")
+      return res.status(403).json({ error: "Only an administrator can change the round timer." });
+    const { scope, expectedRevision, action, durationMinutes } = req.body || {};
+    if (scope !== database.defaultScope || !Number.isInteger(expectedRevision) ||
+        expectedRevision < 0 || expectedRevision > 2147483647 ||
+        !["start", "extend", "reopen", "clear"].includes(action) ||
+        (action === "clear" ? durationMinutes !== undefined :
+          !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10080))
+      return res.status(400).json({ error: "Invalid timer round, revision or duration." });
+    try {
+      const { round, conflict } = await database.changeTimer({ expectedRevision, action, durationMinutes });
+      if (conflict)
+        return res.status(409).json({
+          error: conflict === "DEADLINE_LIMIT" ? "The deadline cannot exceed seven days from now." :
+            "The round changed or this action no longer applies. Review the new timer before confirming again.",
+          code: conflict, scope, round,
+        });
+      res.json({ scope, round });
+    } catch (error) {
+      console.error("Round timer change failed:", error.code || error.name);
+      res.status(503).json({ error: "Could not change the round timer." });
+    }
+  });
   app.get("/api/snapshot", async (req, res) => {
     try {
       const source = req.query.source || "live";

@@ -36,6 +36,7 @@ import {
   stateOf,
 } from "../shared/cases.js";
 import "./styles.css";
+import { RoundTimer } from "./RoundTimer.jsx";
 
 const formatNumber = new Intl.NumberFormat("en-IN");
 const date = (value) =>
@@ -79,6 +80,7 @@ async function api(path, body) {
   if (!response.ok) {
     const error = new Error(data.error || "Unable to complete the request.");
     error.status = response.status;
+    error.data = data;
     throw error;
   }
   return data;
@@ -234,7 +236,7 @@ function exportCsv(players, scope) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function Overview({ data, showParticipants }) {
+function Overview({ data, showParticipants, session, onUnauthorized }) {
   const participants = data.players,
     total = participants.length;
   const flags = participants.reduce((n, p) => n + solvedCount(p), 0),
@@ -256,6 +258,7 @@ function Overview({ data, showParticipants }) {
           View participants <ArrowRight size={17} />
         </button>
       </div>
+      <RoundTimer api={api} role={session.role} currentScope={data.scope} onUnauthorized={onUnauthorized} refreshKey={data.refreshedAt} />
       <Summary
         stats={[
           { label: "Participants entered", value: formatNumber.format(total) },
@@ -1096,6 +1099,8 @@ function Workspace({ onLogout, session }) {
           <Overview
             data={view}
             showParticipants={() => navigate("participants")}
+            session={session}
+            onUnauthorized={onLogout}
           />
         ) : page === "participant" && player ? (
           <Participant

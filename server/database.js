@@ -75,8 +75,35 @@ export function createDatabase(
       client.release();
     }
   }
+  function timerRound(row) {
+    if (!row) throw Error("Missing round timer state");
+    return { deadline: row.deadline == null ? null : Number(row.deadline),
+      serverNow: Number(row.server_now), revision: Number(row.revision), closed: row.closed === true };
+  }
   return {
     defaultScope,
+    async timer() {
+      const [row] = await read("SELECT * FROM tanuki_admin.round_timer_status($1)", [defaultScope]);
+      return timerRound(row);
+    },
+    async changeTimer({ expectedRevision, action, durationMinutes }) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL statement_timeout = '12s'");
+        const { rows } = await client.query(
+          "SELECT * FROM tanuki_admin.change_round_timer($1,$2,$3,$4)",
+          [defaultScope, expectedRevision, action, durationMinutes ?? null],
+        );
+        await client.query("COMMIT");
+        return { round: timerRound(rows[0]), conflict: rows[0].conflict };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async scopes() {
       const rows = await read(
         restricted

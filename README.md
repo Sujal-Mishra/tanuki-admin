@@ -39,3 +39,9 @@ then grant SELECT on its one new view to the exact configured restricted app
 role. Do not rotate its credentials or grant raw player table access. Older
 deployments remain compatible; without this view or its grant, the new UI falls
 back to call signs. No name backfill or review migration is needed.
+
+## Event timer
+
+Overview contains the event timer for the configured live CTF_SCOPE. Administrators can start a whole-minute duration, extend an open round, reopen an expired round, or clear the cutoff indefinitely. All changes use the current revision and a confirmation step. Reviewers and observers can see the time/status but cannot modify it. The timer does not apply to other or demo scopes.
+
+The canonical additive database migration and rollout instructions live in the participant Tanuki repository (server/migrations/002_round_deadline.sql and ROUND-DEADLINE.md). Apply it before deploying these controls; the existing dedicated admin role receives only function execution for exactly its configured event scope, never raw player or timer-table writes. Deployment leaves the timer unset. Never start a live timer as a smoke test; use the participant repository's loopback synthetic cross-repository test.
