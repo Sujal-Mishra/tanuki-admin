@@ -33,6 +33,6 @@ export function hostedApp(env) {
   const {database,reviews}=combineRounds(old.database,active.database,old.reviews,active.reviews);
   return createApp({
     database,reviews,google,staff:createStaffStore(active.pool),
-    secret:env.ADMIN_SESSION_SECRET,secure:true,serveStatic:false,
+    healthToken:env.ADMIN_ROUND2_HEALTH_TOKEN,secret:env.ADMIN_SESSION_SECRET,secure:true,serveStatic:false,
   });
 }

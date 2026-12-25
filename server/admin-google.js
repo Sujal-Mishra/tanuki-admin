@@ -1,4 +1,4 @@
-import {createHash,createHmac,timingSafeEqual,randomBytes} from 'node:crypto';
+import {createHash,createHmac,timingSafeEqual,randomBytes,randomUUID} from 'node:crypto';
 import * as oidc from 'openid-client';
 
 const issuer='https://accounts.google.com';
@@ -25,11 +25,15 @@ const readCookie=(req,name)=>{
 
 export function adminGoogleSettings(env){
   const {ADMIN_GOOGLE_CLIENT_ID:clientId,ADMIN_GOOGLE_CLIENT_SECRET:clientSecret,ADMIN_PUBLIC_ORIGIN:origin}=env;
-  if(!/^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/.test(clientId??'')||
-     typeof clientSecret!=='string'||clientSecret.length<16||!/^https:\/\/[a-z0-9.-]+$/.test(origin??''))
-    throw Error('Configure administrator Google authentication.');
+  if(!/^https:\/\/[a-z0-9.-]+$/.test(origin??''))throw Error('Configure exact HTTPS administrator origin.');
   const parsed=new URL(origin);
   if(parsed.origin!==origin||parsed.hostname==='localhost')throw Error('Configure exact HTTPS administrator origin.');
+  if(env.ADMIN_AUTH_BROKER==='1'){
+    if(origin!=='https://ctf-admin.sujikadosa.cv')throw Error('Invalid first-party administrator broker origin.');
+    return {origin,clientId:'csi-broker-v1',broker:true};
+  }
+  if(!/^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/.test(clientId??'')||
+     typeof clientSecret!=='string'||clientSecret.length<16)throw Error('Configure administrator Google authentication.');
   return {clientId,clientSecret,origin};
 }
 
@@ -43,7 +47,7 @@ export function verifiedGoogleIdentity(claims,clientId,nonce){
 }
 
 export function createAdminGoogle(settings,secret,staff,{fetcher}={}){
-  const {clientId,clientSecret,origin}=settings;
+  const {clientId,clientSecret,origin,broker}=settings;
   const host=new URL(origin).host;
   let pending;
   function config(){
@@ -85,6 +89,13 @@ export function createAdminGoogle(settings,secret,staff,{fetcher}={}){
       res.set('Cache-Control','private, no-store');
       if(req.get('host')!==host)return res.sendStatus(400);
       try{
+        if(broker){
+          const attempt={flowId:randomUUID(),verifier:random(),created:Date.now()};
+          const digest=createHash('sha256').update(attempt.verifier,'utf8').digest('hex');
+          if(!await staff.startAdminFlow(attempt.flowId,digest))throw Error('Flow unavailable');
+          res.cookie(flowCookie,pack('flow',attempt),{...cookieOptions,maxAge:flowTTL});
+          return res.redirect(303,'https://ctf.csivit.com/api/auth/google/start?admin-flow='+attempt.flowId);
+        }
         const attempt={state:oidc.randomState(),nonce:oidc.randomNonce(),verifier:oidc.randomPKCECodeVerifier(),created:Date.now()};
         const url=oidc.buildAuthorizationUrl(await config(),{redirect_uri:origin+callback,scope:'openid email',
           state:attempt.state,nonce:attempt.nonce,code_challenge:await oidc.calculatePKCECodeChallenge(attempt.verifier),
@@ -102,6 +113,21 @@ export function createAdminGoogle(settings,secret,staff,{fetcher}={}){
       const attempt=unpack(req,'flow',flowCookie);
       res.clearCookie(flowCookie,cookieOptions);
       clearSession(res);
+      if(broker){
+        if(!attempt||!uuid.test(attempt.flowId??'')||!opaque.test(attempt.verifier??'')||
+          !Number.isSafeInteger(attempt.created)||Date.now()-attempt.created<0||Date.now()-attempt.created>=flowTTL)return res.redirect(303,failure);
+        try{
+          const original=new URL(req.originalUrl,origin), params=original.searchParams;
+          if(original.origin!==origin||original.pathname!==callback||original.search.length>1024||
+             [...params.keys()].sort().join(',')!=='flow,ticket'||!equal(params.get('flow'),attempt.flowId)||
+             !/^[A-Za-z0-9_-]{43}$/.test(params.get('ticket')??''))return res.redirect(303,failure);
+          const digest=createHash('sha256').update(attempt.verifier,'utf8').digest('hex');
+          const member=await staff.consumeAdminFlow(attempt.flowId,digest,params.get('ticket'));
+          if(!member||!hex.test(member.subject_digest??'')||!uuid.test(member.id??'')||!gen.test(String(member.generation))||!['admin','superadmin'].includes(member.role))return res.redirect(303,denied);
+          res.cookie(sessionCookie,pack('session',{digest:member.subject_digest,id:member.id,generation:String(member.generation),created:Date.now(),rotation:random()}),{...cookieOptions,maxAge:sessionTTL});
+          return res.redirect(303,'/');
+        }catch{return res.redirect(303,failure);}
+      }
       if(!attempt||!opaque.test(attempt.state??'')||!opaque.test(attempt.nonce??'')||
         !opaque.test(attempt.verifier??'')||!Number.isSafeInteger(attempt.created)||
         Date.now()-attempt.created<0||Date.now()-attempt.created>=flowTTL)return res.redirect(303,failure);

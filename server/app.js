@@ -65,7 +65,7 @@ export function createApp({
   secret,
   secure = false,
   serveStatic = true,
-  google, staff, googleFetcher,
+  google, staff, googleFetcher, healthToken,
 }) {
   if (!secret || secret.length < 32)
     throw new Error(
@@ -133,6 +133,20 @@ export function createApp({
     );
     next();
   });
+  if(googleAuth&&typeof healthToken==="string"&&healthToken.length>=43){
+    app.get("/api/round2-ready",async(req,res)=>{
+      res.set("Cache-Control","private,no-store");
+      if(!equal(req.get("authorization")??"","Bearer "+healthToken))return res.sendStatus(404);
+      try{
+        const scopes=await database.scopes(),round=await database.timer();
+        const active=scopes.some(x=>x.scope===database.defaultScope&&!x.unavailable);
+        const histories=scopes.filter(x=>x.scope!==database.defaultScope&&!x.unavailable).length;
+        const brokerReady=!google.broker||await staff.brokerReady();
+        const ready=active&&histories>=2&&brokerReady;
+        return res.status(ready?200:503).json({ready,active,historicalRounds:histories,brokerReady,deadlineSet:round.deadline!==null});
+      }catch{return res.status(503).json({ready:false});}
+    });
+  }
   googleAuth?.mount(app);
   app.use("/api", (req, res, next) => {
     if(googleAuth && req.get("host") !== new URL(google.origin).host) return res.status(400).json({error:"Invalid administrator origin."});
