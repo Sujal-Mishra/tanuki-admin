@@ -3,6 +3,7 @@ import { attachDatabasePool } from "@vercel/functions";
 import { createDatabase } from "./database.js";
 import { createPostgresAdminStore } from "./postgres-reviews.js";
 import { createStaffStore } from "./staff.js";
+import { enrollmentFromEnv } from "./enrollment.js";
 import { adminGoogleSettings } from "./admin-google.js";
 import { createApp } from "./app.js";
 import { combineRounds } from "./rounds.js";
@@ -32,7 +33,7 @@ export function hostedApp(env) {
   const old=combineRounds(legacy.database,expanded.database,legacy.reviews,expanded.reviews);
   const {database,reviews}=combineRounds(old.database,active.database,old.reviews,active.reviews);
   return createApp({
-    database,reviews,google,staff:createStaffStore(active.pool),
+    database,reviews,google,staff:createStaffStore(active.pool),enrollment:enrollmentFromEnv(active.pool,env),
     healthToken:env.ADMIN_ROUND2_HEALTH_TOKEN,secret:env.ADMIN_SESSION_SECRET,secure:true,serveStatic:false,
   });
 }

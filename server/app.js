@@ -14,6 +14,7 @@ import {
 import { validateReview } from "./reviews.js";
 import { createAdminGoogle } from "./admin-google.js";
 import { canonicalEmail } from "./staff.js";
+import { normalizeParticipantEmail } from "./enrollment.js";
 import { catalogForScope } from "../shared/cases.js";
 
 const digest = (value) => createHash("sha256").update(value).digest();
@@ -65,7 +66,7 @@ export function createApp({
   secret,
   secure = false,
   serveStatic = true,
-  google, staff, googleFetcher, healthToken,
+  google, staff, googleFetcher, healthToken, enrollment,
 }) {
   if (!secret || secret.length < 32)
     throw new Error(
@@ -142,8 +143,9 @@ export function createApp({
         const active=scopes.some(x=>x.scope===database.defaultScope&&!x.unavailable);
         const histories=scopes.filter(x=>x.scope!==database.defaultScope&&!x.unavailable).length;
         const brokerReady=!google.broker||await staff.brokerReady();
-        const ready=active&&histories>=2&&brokerReady;
-        return res.status(ready?200:503).json({ready,active,historicalRounds:histories,brokerReady,deadlineSet:round.deadline!==null});
+        const enrollmentReady=!!enrollment&&await enrollment.ready();
+        const ready=active&&histories>=2&&brokerReady&&(!enrollment||enrollmentReady);
+        return res.status(ready?200:503).json({ready,active,historicalRounds:histories,brokerReady,enrollmentReady,deadlineSet:round.deadline!==null});
       }catch{return res.status(503).json({ready:false});}
     });
   }
@@ -241,6 +243,19 @@ export function createApp({
     res.json({ok:true});
   });
   if(googleAuth){
+    app.post("/api/enrollment",async(req,res)=>{
+      if(req.admin.role!=="superadmin")return res.status(403).json({error:"Only the super administrator can enroll participants."});
+      if(!enrollment)return res.status(503).json({error:"Participant enrollment is not configured."});
+      const email=normalizeParticipantEmail(req.body.email),action=req.body.action;
+      if(!email||!["enroll","status"].includes(action)||Object.keys(req.body).some(k=>!["email","action"].includes(k)))
+        return res.status(400).json({error:"Enter a valid VIT student email and action."});
+      try{return res.json(await enrollment.check(req.admin,email,action==="enroll"));}
+      catch(error){
+        if(error.code==="42501")return res.status(403).json({error:"Only the super administrator can enroll participants."});
+        if(error.code==="23514")return res.status(409).json({error:"This email has staff access, not competitive access."});
+        return res.status(503).json({error:"Enrollment is temporarily unavailable. Try again."});
+      }
+    });
     function staffError(error,res){
       return res.status(error.code==="42501"?403:error.code==="22023"?400:503)
         .json({error:error.code==="42501"?"Only the super administrator can manage staff.":

@@ -38,6 +38,7 @@ import {
 import "./styles.css";
 import { RoundTimer } from "./RoundTimer.jsx";
 import { StaffAccess } from "./StaffAccess.jsx";
+import { ParticipantEnrollment } from "./ParticipantEnrollment.jsx";
 
 const formatNumber = new Intl.NumberFormat("en-IN");
 const date = (value) =>
@@ -1064,6 +1065,7 @@ function Workspace({ onLogout, session }) {
             >
               Participants
             </button>
+            {session.role==="superadmin"&&<button className={page==="enrollment"?"active":""} onClick={()=>navigate("enrollment")}>Enrollment</button>}
             {session.role==="superadmin"&&<button className={page==="staff"?"active":""} onClick={()=>navigate("staff")}>Admin access</button>}
           </nav>
           <div className="header-tools">
@@ -1111,7 +1113,7 @@ function Workspace({ onLogout, session }) {
             {error} <button onClick={() => refresh(true)}>Retry</button>
           </div>
         )}
-        {page==="staff"&&session.role==="superadmin"?<StaffAccess api={api} onUnauthorized={onLogout}/>:!view ? (
+        {page==="enrollment"&&session.role==="superadmin"?<ParticipantEnrollment api={api} onUnauthorized={onLogout}/>:page==="staff"&&session.role==="superadmin"?<StaffAccess api={api} onUnauthorized={onLogout}/>:!view ? (
           <div className="paper section">
             <Empty
               title={loading ? "Opening the register…" : "Event unavailable"}

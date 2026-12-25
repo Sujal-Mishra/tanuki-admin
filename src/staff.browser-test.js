@@ -16,7 +16,7 @@ test('Google-only admin login, owner staff controls and mobile no overflow',{ski
  for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
   const page=await browser.newPage({viewport});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  let role=null,member=false,active=true;
+  let role=null,member=false,active=true,enrolled=false;
   const response=(route,body)=>route.fulfill({contentType:'application/json',body:JSON.stringify(body)});
   await page.route('**/api/session',route=>response(route,role?{authenticated:true,role,name:'Fixture',hosted:true,auth:'google'}:{authenticated:false,auth:'google',hosted:true}));
   await page.route('**/api/snapshot?**',route=>response(route,{scope,source:'live',activeScope:scope,players:[],reviews:[],scopes:[{scope,entrants:0}],refreshedAt:Date.now()}));
@@ -30,6 +30,12 @@ test('Google-only admin login, owner staff controls and mobile no overflow',{ski
    }
    return response(route,{members:[owner,...(member?[admin()]:[])]});
   });
+  await page.route('**/api/enrollment',route=>{
+   const body=route.request().postDataJSON();assert.equal(body.email,'student@vitstudent.ac.in');
+   if(body.action==='enroll')enrolled=true;
+   return response(route,{enrolled,active:enrolled,ready:enrolled&&body.action==='status',
+     cases:enrolled?Array.from({length:5},(_,i)=>({id:i+6,state:body.action==='status'?'ready':'pending'})):[]});
+  });
   await page.goto(base+'/?auth=not-authorized');
   await page.getByRole('link',{name:'Sign in with Google'}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Sign in with Google'}).getAttribute('href'),'/api/auth/google/start');
@@ -38,6 +44,7 @@ test('Google-only admin login, owner staff controls and mobile no overflow',{ski
   role='admin';await page.goto(base);
   await page.getByRole('navigation',{name:'Admin navigation'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Admin access'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Enrollment'}).count(),0);
   role='superadmin';await page.goto(base);
   await page.getByRole('button',{name:'Admin access'}).click();
   await page.getByText('owner@example.test').waitFor();
@@ -51,6 +58,14 @@ test('Google-only admin login, owner staff controls and mobile no overflow',{ski
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Restore'}).click();
   await page.getByRole('button',{name:'Revoke'}).waitFor();
+  await page.getByRole('button',{name:'Enrollment',exact:true}).click();
+  await page.getByLabel('VIT student email address').fill('student@vitstudent.ac.in');
+  await page.getByRole('button',{name:'Enroll & prepare'}).click();
+  await page.getByText('Case 09',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Queued',{exact:true}).count(),5);
+  await page.getByRole('button',{name:'Refresh enrollment'}).click();
+  await page.getByText('Ready for competition.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Ready',{exact:true}).count(),5);
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
   assert.equal(overflow,false);
   assert.deepEqual(errors,[]);

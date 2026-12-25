@@ -10,6 +10,7 @@ import {createApp} from './app.js';
 import {createDatabase} from './database.js';
 import {createPostgresAdminStore} from './postgres-reviews.js';
 import {createStaffStore} from './staff.js';
+import {createEnrollmentStore} from './enrollment.js';
 import {combineRounds} from './rounds.js';
 import {rewrittenAdminUrl} from './admin-route.js';
 import {adminGoogleSettings} from './admin-google.js';
@@ -39,6 +40,10 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
    await owner.query(await readFile(path.join(participantRoot,'server/migrations',migration),'utf8'));
  for(const migration of ['003_absolute_deadline.sql','005_round2_evaluator.sql','007_round2_staff.sql'])
    await owner.query(await readFile(new URL('./migrations/'+migration,import.meta.url),'utf8'));
+ await owner.query(await readFile(path.join(participantRoot,'server/migrations/010_round2_enrollment.sql'),'utf8'));
+ const {makeRound2Config,emailLookup}=await import(path.join(participantRoot,'server/round2.js'));
+ const configKey=randomBytes(32).toString('hex'),config=makeRound2Config(scope,configKey);
+ await owner.query('INSERT INTO public.tanuki_round2_config(scope,generator_version,template_version,release_sha256,lookup_key_check) VALUES($1,$2,$3,$4,$5)',[scope,config.generatorVersion,config.templateVersion,config.releaseSha256,config.keyCheck]);
  const adminRole='fixture_admin_'+randomBytes(5).toString('hex'),participantRole='fixture_player_'+randomBytes(5).toString('hex');
  for(const r of [adminRole,participantRole])await owner.query('CREATE ROLE '+roleSql(r)+' LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION');
  await owner.query('GRANT USAGE ON SCHEMA tanuki_staff TO '+roleSql(adminRole)+','+roleSql(participantRole));
@@ -57,6 +62,11 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  const adminPool=new pg.Pool({connectionString:adminUrl.toString(),max:4}),playerPool=new pg.Pool({connectionString:playerUrl.toString(),max:2});
  t.after(()=>Promise.all([adminPool.end(),playerPool.end()]));
  const staff=createStaffStore(adminPool);
+ await owner.query('GRANT EXECUTE ON FUNCTION tanuki_staff.participant_enrollment(text,bigint,text,bytea,bytea,text,bytea[],boolean) TO '+roleSql(adminRole));
+ let wakes=0;
+ const enrollment=createEnrollmentStore(adminPool,{lookupKey:configKey,kickWorker:async()=>{wakes++;return true;}});
+ await assert.rejects(playerPool.query('SELECT * FROM tanuki_staff.participant_enrollment($1,1,$2,$3,$4,$5,NULL,false)',[digest('owner-sub'),scope,config.keyCheck,Buffer.alloc(32),'x@vitstudent.ac.in']),e=>e.code==='42501');
+ await assert.rejects(adminPool.query('SELECT seed FROM public.tanuki_round2_jobs'),e=>e.code==='42501');
  for(const pool of [adminPool,playerPool]){
   await assert.rejects(pool.query('SELECT * FROM tanuki_staff.members'),e=>e.code==='42501');
   await assert.rejects(pool.query('SELECT * FROM tanuki_staff.audit'),e=>e.code==='42501');
@@ -76,7 +86,7 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  const old=combineRounds(history(oldScope,oldPlayer),history(previousScope,prevPlayer),readOnlyReviews,readOnlyReviews);
  const combined=combineRounds(old.database,active,old.reviews,createPostgresAdminStore(adminPool));
  const google=mockGoogle();
- const app=createApp({...combined,google:{clientId,clientSecret,origin},staff,secret:randomBytes(32).toString('hex'),secure:true,serveStatic:false,googleFetcher:google.fetcher});
+ const app=createApp({...combined,google:{clientId,clientSecret,origin},staff,enrollment,secret:randomBytes(32).toString('hex'),secure:true,serveStatic:false,googleFetcher:google.fetcher});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(r=>server.close(r)));
  const base='http://127.0.0.1:'+server.address().port;
  function client(){
@@ -131,6 +141,40 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  assert.equal((await superadmin.request('/api/staff',{email:ownerEmail,active:false})).status,403);
  const list=(await superadmin.request('/api/staff')).body.members;
  assert.equal(list.length,2);assert.ok(list.every(m=>m.bound));assert.doesNotMatch(JSON.stringify(list),/subject_digest|owner-sub|member-sub/);
+ const newEmail='enrollment-fixture@vitstudent.ac.in';
+ const enrollmentBody={email:newEmail,action:'enroll'};
+ assert.equal((await outsider.request('/api/enrollment',enrollmentBody)).status,401);
+ assert.equal((await member.request('/api/enrollment',enrollmentBody)).status,403);
+ assert.equal((await superadmin.request('/api/enrollment',enrollmentBody,{origin:'https://evil.example.test'})).status,403);
+ assert.equal((await superadmin.request('/api/enrollment',{email:'notvit@gmail.com',action:'enroll'})).status,400);
+ assert.equal((await superadmin.request('/api/enrollment',{...enrollmentBody,seed:'untrusted'})).status,400);
+ assert.equal((await superadmin.request('/api/enrollment',{email:newEmail,action:'status'})).body.enrolled,false);
+ const race=await Promise.all(Array.from({length:30},()=>superadmin.request('/api/enrollment',enrollmentBody)));
+ assert.ok(race.every(x=>x.status===200));assert.equal(race.filter(x=>x.body.created).length,1);
+ assert.ok(race.every(x=>x.body.cases.length===5&&!x.body.ready&&x.body.wakeAccepted));
+ assert.ok(wakes>0);
+ const roster=(await owner.query('SELECT roster_id FROM public.tanuki_round2_roster WHERE scope=$1 AND email_lookup=$2',[scope,emailLookup(config,newEmail)])).rows;
+ assert.equal(roster.length,1);
+ const jobs=async()=>(await owner.query('SELECT case_id,seed,state FROM public.tanuki_round2_jobs WHERE scope=$1 AND roster_id=$2 ORDER BY case_id',[scope,roster[0].roster_id])).rows;
+ const before=await jobs();assert.equal(before.length,5);assert.equal(new Set(before.map(x=>x.seed.toString('hex'))).size,5);
+ assert.equal((await owner.query('SELECT count(*)::int n FROM tanuki_staff.participant_enrollment_audit')).rows[0].n,1);
+ assert.equal((await superadmin.request('/api/enrollment',{email:newEmail.toUpperCase(),action:'enroll'})).body.created,false);
+ assert.deepEqual(await jobs(),before);
+ assert.equal((await owner.query('SELECT count(*)::int n FROM public.tanuki_players WHERE scope=$1',[scope])).rows[0].n,1);
+ const wrong=createEnrollmentStore(adminPool,{lookupKey:randomBytes(32).toString('hex'),kickWorker:async()=>true});
+ await assert.rejects(wrong.check({digest:digest('owner-sub'),generation:1},newEmail,true),e=>e.code==='55000');
+ if(process.env.TANUKI_PRIVATE_RUNTIME_DIR){
+   const runtime=process.env.TANUKI_PRIVATE_RUNTIME_DIR;
+   const {makeOrganizerAdapter}=await import(path.join(runtime,'organizer-adapter.mjs'));
+   const {runWorker}=await import(path.join(participantRoot,'server/round2-worker.js'));
+   const result=await runWorker(owner,scope,makeOrganizerAdapter({runtimeDir:runtime}),{concurrency:2});
+   assert.equal(result.ready,5);assert.equal(result.failed,0);
+   const status=await superadmin.request('/api/enrollment',{email:newEmail,action:'status'});
+   assert.equal(status.body.ready,true);assert.ok(status.body.cases.every(c=>c.state==='ready'));
+   assert.doesNotMatch(JSON.stringify(status.body),/seed|flag|pack|variant|roster_id/);
+   const after=await jobs();assert.deepEqual(after.map(x=>x.seed),before.map(x=>x.seed));
+   assert.equal((await superadmin.request('/api/enrollment',enrollmentBody)).body.ready,true);
+ }
  const initial=(await member.request('/api/snapshot')).body;
  assert.equal(initial.scope,scope);assert.equal(initial.players.length,1);assert.equal(initial.players[0].studentName,'Fixture Name');
  assert.equal(initial.players[0].cases.length,10);assert.equal(initial.players[0].score,8300);assert.equal(initial.scopes.length,3);
@@ -157,9 +201,22 @@ test('Round2 Google OAuth with actual scoped Postgres roles, staff lifecycle and
  assert.equal((await member.login({email:memberEmail,sub:'member-sub'})).location,'/');
  assert.notEqual((await staff.current(digest('member-sub'))).generation,oldGeneration);
  assert.equal((await member.request('/api/snapshot')).status,200);
+ // Verify the actual participant-side admission store sees the new HMAC roster entry.
+ await owner.query('GRANT SELECT,INSERT,UPDATE ON public.tanuki_players TO '+roleSql(participantRole));
+ await owner.query('GRANT SELECT,UPDATE ON public.tanuki_round2_roster TO '+roleSql(participantRole));
+ await owner.query('GRANT SELECT ON public.tanuki_round2_config TO '+roleSql(participantRole));
+ const {postgresStore}=await import(path.join(participantRoot,'server/postgres.js'));
+ const playerStore=postgresStore(playerUrl.toString(),scope,{round2:config});t.after(()=>playerStore.close());
+ const newPlayer={...structuredClone(rowData),id:'NEW-ENROLLMENT',name:'Investigator New',cases:[]};
+ await assert.rejects(playerStore.registerEligible('unknown-token',newPlayer,'not-enrolled@vitstudent.ac.in'),e=>e.code==='ROUND2_INELIGIBLE');
+ await playerStore.registerEligible('enrollment-fixture-token',newPlayer,newEmail);
+ assert.equal(await playerStore.round2Member('enrollment-fixture-token'),roster[0].roster_id);
+ assert.equal((await superadmin.request('/api/enrollment',{email:newEmail,action:'status'})).body.bound,true);
+ await assert.rejects(playerStore.registerEligible('other-token',newPlayer,newEmail),e=>e.code==='ROUND2_INELIGIBLE');
+ assert.deepEqual((await playerStore.get('enrollment-fixture-token')).cases,[]);
  assert.equal((await member.request('/api/logout',{})).status,200);
  assert.equal((await member.request('/api/snapshot')).status,401);
  const audit=(await owner.query('SELECT action FROM tanuki_staff.audit ORDER BY id')).rows.map(r=>r.action);
  assert.deepEqual(audit,['bootstrap','bind','grant','bind','revoke','grant']);
- assert.equal((await owner.query('SELECT count(*)::int AS n FROM public.tanuki_round2_roster')).rows[0].n,0);
+ assert.equal((await owner.query('SELECT count(*)::int AS n FROM public.tanuki_round2_roster')).rows[0].n,1);
 });
