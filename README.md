@@ -1,3 +1,5 @@
+> **Round 2 rehearsal:** Hosted mode now requires Google administrator accounts and an isolated active Round 2 database. See [ROUND2-ADMIN-REHEARSAL.md](ROUND2-ADMIN-REHEARSAL.md) before any deployment. Historical access-code behavior below applies only to the legacy/local demo workflow. No live deployment has been performed.
+
 # Tanuki Admin
 
 A private organizer console for The Midnight Archive. The parchment-style interface has two sections, Overview and Participants. It reads the same event records as the CTF through read-only SQL and stores evaluator reviews separately from participant progress.
