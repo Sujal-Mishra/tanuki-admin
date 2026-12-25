@@ -120,7 +120,7 @@ export function RoundTimer({ api, role, currentScope, onUnauthorized, refreshKey
 
   const round = status?.round;
   const matchingScope = status?.scope === currentScope;
-  const canWrite = role === "admin" && matchingScope && !busy && !refreshing && !error;
+  const canWrite = ["admin","superadmin"].includes(role) && matchingScope && !busy && !refreshing && !error;
   const stamp = deadlineFromIST(date, time);
   const invalid = deadlineError(stamp, now);
 
@@ -189,7 +189,7 @@ export function RoundTimer({ api, role, currentScope, onUnauthorized, refreshKey
         </p>
         {!matchingScope ? (
           <p className="timer-copy">Historical round selected. The editable deadline belongs to {scopeLabel(status.scope)}.</p>
-        ) : role === "admin" && (
+        ) : ["admin","superadmin"].includes(role) && (
           <>
             <form className="timer-form" onSubmit={(event) => { event.preventDefault(); if (canWrite && dirty && !invalid) setProposal({stamp,revision:round.revision,scope:status.scope}); }}>
               <label>Date (IST)

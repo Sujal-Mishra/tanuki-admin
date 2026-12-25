@@ -5,6 +5,7 @@ export function matchParticipant(player, value) {
     .includes(fold(value.trim()));
 }
 export function scopeLabel(scope) {
+  if (scope === "csi-round2-stage2:event-google") return "CSI · Round 2";
   if (scope === "rehearsal-stage2:event-google") return "CSI · Expanded 10-case round";
   const [round = "Event", audience] = (scope || "Event").split(":");
   const title = round.replace(/[-_]/g, " ").replace(/^./, (first) => first.toUpperCase());

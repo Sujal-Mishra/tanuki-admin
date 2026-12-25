@@ -1535,3 +1535,22 @@ footer {
 .assigned-admin { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; padding:12px; margin:12px 0; border:1px solid var(--paper-line); font-size:13px; }
 .assigned-admin code { overflow-wrap:anywhere; font-family:var(--mono); }
 .assigned-admin span { font-size:11px; }
+
+/* Private staff administration, using the existing paper/ink palette. */
+.staff-access .section-header p{margin:.35rem 0 .5rem}
+.staff-form{display:flex;align-items:flex-end;gap:.7rem;flex-wrap:wrap;margin:1.1rem 0}
+.staff-form label{display:flex;flex-direction:column;gap:.4rem;flex:1;min-width:min(100%,240px)}
+.staff-form input{width:100%;padding:.75rem;font:inherit}
+.staff-form button{min-height:42px}
+.staff-list-heading{margin-top:2rem}
+.staff-list{display:grid;gap:.55rem}
+.staff-member{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.6rem;align-items:center;padding:.9rem;border:1px solid #c7b99e;border-radius:8px}
+.staff-identity{min-width:0;overflow-wrap:anywhere}
+.staff-identity small{display:block;margin:.3rem 0}
+.staff-status{font-size:.79rem;color:#6c5239}
+.staff-status.granted{color:#246453}
+.staff-action{border:1px solid #b29c7d;padding:.4rem .7rem;border-radius:5px;background:transparent;color:inherit;font:inherit}
+.staff-owner{display:flex;gap:.25rem;align-items:center;font-size:.85rem}
+.evaluation-fields{border:0;padding:0;margin:0;min-width:0}
+.google-login .primary{margin-top:1rem}
+@media(max-width:600px){.staff-member{grid-template-columns:minmax(0,1fr) auto}.staff-identity{grid-column:1/-1}.staff-form>button{width:100%}.header nav{flex-wrap:wrap}.header nav button{white-space:nowrap}}

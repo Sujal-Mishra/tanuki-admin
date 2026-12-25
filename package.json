@@ -11,7 +11,9 @@
     "start": "node server/index.js",
     "dev": "npm run build && npm start",
     "test": "node --test server/test.js src/round-timer.test.js server/stage2-test.js",
-    "test:hosted": "node --test server/hosted-test.js server/absolute-deadline-test.js server/stage2-test.js"
+    "test:hosted": "node --test server/hosted-test.js server/absolute-deadline-test.js server/stage2-test.js",
+    "test:round2": "node --test server/round2-admin-test.js",
+    "test:browser": "node --test src/staff.browser-test.js"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.2.5",
@@ -22,7 +24,8 @@
     "lucide-react": "^0.562.0",
     "pg": "^8.23.1",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "openid-client": "6.9.1"
   },
   "devDependencies": {
     "vite": "^7.3.0"

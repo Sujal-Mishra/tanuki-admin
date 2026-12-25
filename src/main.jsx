@@ -37,6 +37,7 @@ import {
 } from "../shared/cases.js";
 import "./styles.css";
 import { RoundTimer } from "./RoundTimer.jsx";
+import { StaffAccess } from "./StaffAccess.jsx";
 
 const formatNumber = new Intl.NumberFormat("en-IN");
 const date = (value) =>
@@ -95,7 +96,7 @@ function Brand() {
     </div>
   );
 }
-function Login({ onLogin }) {
+function Login({ onLogin, authMode }) {
   const [code, setCode] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -111,6 +112,8 @@ function Login({ onLogin }) {
       setBusy(false);
     }
   }
+  const googleMode=authMode!=="code";
+  const reason=new URLSearchParams(window.location.search).get("auth");
   return (
     <main className="login">
       <div className="login-brand">
@@ -119,8 +122,12 @@ function Login({ onLogin }) {
       <section className="paper login-sheet">
         <span className="kicker">Organizer access</span>
         <h1>Welcome to the archive.</h1>
-        <p>Enter your administrator access code to review the round.</p>
-        <form onSubmit={enter}>
+        <p>{googleMode?"Sign in with an authorized Google account to review the round.":"Enter your administrator access code to review the round."}</p>
+        {googleMode?<div className="google-login">
+          {reason==="not-authorized"&&<p role="alert" className="error">This Google account is not authorized. Ask the super administrator for access or choose another account.</p>}
+          {reason==="google-failed"&&<p role="alert" className="error">Google sign-in could not be verified. Please try again.</p>}
+          <a className="primary full" href="/api/auth/google/start">Sign in with Google <ArrowRight size={18}/></a>
+        </div>:<form onSubmit={enter}>
           <label htmlFor="code">Access code</label>
           <input
             id="code"
@@ -140,7 +147,7 @@ function Login({ onLogin }) {
             {busy ? "Signing in…" : "Enter admin portal"}
             <ArrowRight size={18} />
           </button>
-        </form>
+        </form>}
         <span className="login-note">
           <ShieldCheck size={15} /> Authorized organizers only
         </span>
@@ -623,7 +630,7 @@ function FlagHistory({ record, detail }) {
     </>
   );
 }
-function Evaluation({ review, save }) {
+function Evaluation({ review, save, readOnly=false }) {
   const [scores, S] = useState(review?.scores || emptyScores),
     [notes, N] = useState(review?.notes || ""),
     [viva, V] = useState(review?.viva || ""),
@@ -650,7 +657,9 @@ function Evaluation({ review, save }) {
         Evaluator notes and grade{" "}
         {review && <span>{reviewScore(review)}/100</span>}
       </summary>
+      {readOnly&&<p className="fine">Historical evaluation · read only</p>}
       <form onSubmit={submit}>
+        <fieldset className="evaluation-fields" disabled={readOnly}>
         <div className="rubric">
           {criteria.map((item) => (
             <label key={item.key}>
@@ -713,10 +722,11 @@ function Evaluation({ review, save }) {
             <option value="in_review">In review</option>
             <option value="reviewed">Reviewed</option>
           </select>
-          <button className="primary" disabled={busy}>
+          {!readOnly&&<button className="primary" disabled={busy}>
             {busy ? "Saving…" : "Save evaluation"} <Check size={16} />
-          </button>
+          </button>}
         </div>
+        </fieldset>
         {message && (
           <p role="status" className="fine">
             {message}
@@ -733,7 +743,7 @@ function Participant({
   retry,
   reviews,
   onBack,
-  saveReview,
+  saveReview, readOnly,
 }) {
   const [current, setCurrent] = useState(
     () =>
@@ -892,6 +902,7 @@ function Participant({
             <Evaluation
               key={player.key + ":" + current}
               review={review}
+              readOnly={readOnly}
               save={(body) => saveReview(current, body)}
             />
           )}
@@ -1048,11 +1059,12 @@ function Workspace({ onLogout, session }) {
               Overview
             </button>
             <button
-              className={page !== "overview" ? "active" : ""}
+              className={["participants","participant"].includes(page) ? "active" : ""}
               onClick={() => navigate("participants")}
             >
               Participants
             </button>
+            {session.role==="superadmin"&&<button className={page==="staff"?"active":""} onClick={()=>navigate("staff")}>Admin access</button>}
           </nav>
           <div className="header-tools">
             {view && view.scopes.length > 1 && (
@@ -1099,7 +1111,7 @@ function Workspace({ onLogout, session }) {
             {error} <button onClick={() => refresh(true)}>Retry</button>
           </div>
         )}
-        {!view ? (
+        {page==="staff"&&session.role==="superadmin"?<StaffAccess api={api} onUnauthorized={onLogout}/>:!view ? (
           <div className="paper section">
             <Empty
               title={loading ? "Opening the register…" : "Event unavailable"}
@@ -1127,6 +1139,7 @@ function Workspace({ onLogout, session }) {
             reviews={reviews}
             onBack={() => navigate("participants")}
             saveReview={saveReview}
+            readOnly={session.auth==="google"&&view.scope!==view.activeScope}
           />
         ) : (
           <ParticipantList
@@ -1153,7 +1166,7 @@ function App() {
   useEffect(() => {
     api("session")
       .then((r) => A(r))
-      .catch(() => A({ authenticated: false }));
+      .catch(() => A({ authenticated: false, auth: "google" }));
   }, []);
   return auth === null ? (
     <div className="boot">
@@ -1161,9 +1174,9 @@ function App() {
       <p>Opening the archive…</p>
     </div>
   ) : auth.authenticated ? (
-    <Workspace session={auth} onLogout={() => A({ authenticated: false })} />
+    <Workspace session={auth} onLogout={() => A({ authenticated: false, auth: auth.auth })} />
   ) : (
-    <Login onLogin={A} />
+    <Login onLogin={A} authMode={auth.auth}/>
   );
 }
 createRoot(document.getElementById("root")).render(<App />);
